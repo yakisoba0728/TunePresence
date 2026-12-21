@@ -50,8 +50,12 @@ More screenshots — paused state, AirPlay output, the welcome window and the Ab
 **Homebrew**
 
 ```sh
-brew install --cask yakisoba0728/tap/tunepresence
+brew tap yakisoba0728/tap
+brew trust yakisoba0728/tap
+brew install --cask tunepresence
 ```
+
+Recent Homebrew versions ask you to trust third-party taps before installing their casks; `brew trust` records that once.
 
 **Download** the latest `TunePresence-<version>.zip` from [Releases](https://github.com/yakisoba0728/TunePresence/releases/latest), unzip it, and move `TunePresence.app` to `/Applications`.
 
