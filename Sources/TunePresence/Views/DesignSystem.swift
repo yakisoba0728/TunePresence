@@ -1,0 +1,162 @@
+import SwiftUI
+import TunePresenceCore
+
+/// Shared visual language for TunePresence.
+enum Theme {
+    static let pink = Color(red: 0.98, green: 0.18, blue: 0.36)
+    static let magenta = Color(red: 0.87, green: 0.22, blue: 0.66)
+    static let purple = Color(red: 0.60, green: 0.33, blue: 0.97)
+    static let indigo = Color(red: 0.36, green: 0.36, blue: 0.96)
+
+    static let accent = LinearGradient(
+        colors: [pink, magenta, purple],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let accentHorizontal = LinearGradient(
+        colors: [pink, purple],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
+    static let orange = Color(red: 1.0, green: 0.62, blue: 0.04)
+    static let yellow = Color(red: 1.0, green: 0.80, blue: 0.10)
+    static let red = Color(red: 1.0, green: 0.27, blue: 0.23)
+}
+
+/// A small rounded app mark used in headers.
+struct AppMark: View {
+    var size: CGFloat = 22
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                .fill(Theme.accent)
+            Image(systemName: "music.note")
+                .font(.system(size: size * 0.5, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: Theme.pink.opacity(0.35), radius: size * 0.25, y: size * 0.1)
+    }
+}
+
+/// Capsule showing the Discord connection state.
+struct ConnectionPill: View {
+    let state: DiscordConnectionState
+    let l10n: L10n
+    var showsText: Bool = true
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .shadow(color: color.opacity(0.7), radius: 2)
+            if showsText {
+                Text(text)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, showsText ? 8 : 6)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(.primary.opacity(0.06)))
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+    }
+
+    private var color: Color {
+        switch state {
+        case .connected: return Theme.green
+        case .connecting: return Theme.yellow
+        case .waitingForDiscord: return Theme.orange
+        case .failed: return Theme.red
+        case .disconnected: return .secondary
+        }
+    }
+
+    private var text: String {
+        switch state {
+        case .connected: return l10n.t("header.connected")
+        case .connecting: return l10n.t("header.connecting")
+        case .waitingForDiscord: return l10n.t("header.waiting")
+        case .failed: return l10n.t("header.failed")
+        case .disconnected: return l10n.t("header.off")
+        }
+    }
+}
+
+/// Button style that gently shrinks while pressed.
+struct PressButtonStyle: SwiftUI.ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.65), value: configuration.isPressed)
+    }
+}
+
+/// Circular hover-highlighted icon button.
+struct HoverIconButton: View {
+    let systemName: String
+    var size: CGFloat = 13
+    var frameSize: CGFloat = 28
+    var help: String = ""
+    var action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.primary.opacity(hovering ? 0.95 : 0.6))
+                .frame(width: frameSize, height: frameSize)
+                .background(Circle().fill(.primary.opacity(hovering ? 0.08 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressButtonStyle())
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// Animated three-bar equalizer used as a badge over the artwork.
+struct EqualizerBadge: View {
+    let playing: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !playing)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 2.5) {
+                ForEach(0..<3, id: \.self) { index in
+                    let phase = Double(index) * 1.3
+                    let wave = playing ? (sin(t * (5.0 + Double(index) * 1.1) + phase) * 0.5 + 0.5) : 0.12
+                    Capsule()
+                        .fill(.white)
+                        .frame(width: 3, height: 5 + 11 * wave)
+                }
+            }
+            .frame(width: 34, height: 26)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
+        }
+        .padding(10)
+    }
+}
+
+/// Formats seconds as `m:ss` (or `h:mm:ss` for long tracks).
+func formatTime(_ time: TimeInterval) -> String {
+    let total = Int(max(0, time).rounded(.down))
+    let hours = total / 3600
+    let minutes = (total % 3600) / 60
+    let seconds = total % 60
+    if hours > 0 {
+        return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+    }
+    return String(format: "%d:%02d", minutes, seconds)
+}

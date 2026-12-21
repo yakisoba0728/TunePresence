@@ -21,7 +21,7 @@ public enum SecondLineStyle: String, Codable, CaseIterable, Sendable {
 }
 
 /// Buttons shown on the Discord activity card.
-public enum ButtonStyle: String, Codable, CaseIterable, Sendable {
+public enum LinkButtonStyle: String, Codable, CaseIterable, Sendable {
     case none
     case appleMusic
     case spotify
@@ -38,7 +38,7 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
     public var secondLine: SecondLineStyle = .artistAndAlbum
     public var showWhenPaused: Bool = false
     public var showProgress: Bool = true
-    public var buttons: ButtonStyle = .appleMusic
+    public var buttons: LinkButtonStyle = .appleMusic
     public var useCatalogArtwork: Bool = true
     public var uploadLocalArtwork: Bool = true
     public var storefronts: [String] = ["US", "JP", "KR"]

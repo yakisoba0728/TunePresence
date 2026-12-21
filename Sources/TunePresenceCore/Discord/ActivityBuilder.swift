@@ -58,7 +58,7 @@ public enum ActivityBuilder {
         activity.detailsURL = validURL(artwork?.trackViewURL, maxLength: maxURLTextLength)
         activity.stateURL = validURL(artwork?.artistViewURL, maxLength: maxURLTextLength)
 
-        if let artwork, let imageURL = validURL(artwork.imageURL, maxLength: maxButtonURLLength) {
+        if let artwork, let imageURL = validURL(artwork.imageURL, maxLength: maxButtonURLLength, httpsOnly: true) {
             let albumText = nowPlaying.album.isEmpty ? nowPlaying.title : nowPlaying.album
             activity.assets = DiscordActivity.Assets(
                 largeImage: imageURL,
@@ -103,7 +103,7 @@ public enum ActivityBuilder {
     public static func buttons(
         for nowPlaying: NowPlaying,
         artwork: ResolvedArtwork?,
-        style: ButtonStyle
+        style: LinkButtonStyle
     ) -> [DiscordActivity.Button]? {
         guard style != .none else { return nil }
         var result: [DiscordActivity.Button] = []
@@ -150,12 +150,15 @@ public enum ActivityBuilder {
         return collapsed
     }
 
-    public static func validURL(_ value: String?, maxLength: Int) -> String? {
+    public static func validURL(_ value: String?, maxLength: Int, httpsOnly: Bool = false) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= maxLength else { return nil }
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            return nil
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else { return nil }
+        if httpsOnly {
+            guard scheme == "https" else { return nil }
+        } else {
+            guard scheme == "https" || scheme == "http" else { return nil }
         }
         return trimmed
     }
