@@ -1,0 +1,70 @@
+name: Bug report
+description: Something isn't working the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. For security issues, please use the Security tab instead of a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: I played a track in Spotify and Discord kept showing the previous song…
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Play …
+        3. Look at …
+    validations:
+      required: false
+  - type: dropdown
+    id: source
+    attributes:
+      label: Music source
+      options:
+        - Apple Music
+        - Spotify desktop
+        - Tidal desktop
+        - YouTube Music (browser extension)
+        - Spotify Web / Tidal Web (browser extension)
+        - Other app (System Now Playing)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TunePresence version
+      description: Shown in Settings → About (or the zip name).
+      placeholder: 1.2.0
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+      placeholder: macOS 15.4, MacBook Air M2
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Advanced → Copy diagnostics, then paste here. The ImgBB API key is redacted automatically.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or recordings
+      description: Drag images here if they help explain the problem.
+    validations:
+      required: false

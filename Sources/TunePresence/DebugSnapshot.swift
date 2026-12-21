@@ -165,6 +165,40 @@ enum SnapshotRenderer {
                 discordRunning: { true }
             )
             snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome.png", in: directory, appearance: .darkAqua)
+        case "blue":
+            let oceanCover = DemoArtwork.makeCoverPNG(style: .ocean)
+            let blue = NowPlaying(
+                title: "Hype Boy",
+                artist: "NewJeans",
+                album: "NewJeans 1st EP 'New Jeans'",
+                duration: 179,
+                position: 52,
+                state: .playing,
+                trackID: "DEMO-BLUE",
+                sampledAt: Date()
+            )
+            let blueArtwork = ResolvedArtwork(
+                imageURL: "https://is1-ssl.mzstatic.com/image/thumb/demo-blue/600x600bb.jpg",
+                trackViewURL: "https://music.apple.com/us/album/hype-boy/1700386425?i=1700386432",
+                artistViewURL: "https://music.apple.com/us/artist/newjeans/1601051694",
+                collectionViewURL: "https://music.apple.com/us/album/newjeans-1st-ep-new-jeans/1700386425"
+            )
+            let settings = AppSettings(defaults: defaults)
+            let model = AppModel(
+                settings: settings,
+                music: DemoMusic(snapshot: blue, artworkData: oceanCover),
+                catalog: DemoCatalog(result: blueArtwork),
+                uploader: DemoUploader(),
+                discordClient: DemoDiscord(),
+                musicRunning: { true },
+                discordRunning: { true }
+            )
+            model.controller.start()
+            try? await Task.sleep(for: .milliseconds(900))
+            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
+            try? await Task.sleep(for: .milliseconds(500))
+            snapshot(PopoverView().environment(model), name: "popover-blue-dark.png", in: directory, appearance: .darkAqua)
+            snapshot(PopoverView().environment(model), name: "popover-blue-light.png", in: directory, appearance: .aqua)
         case "youtube":
             var yt = playing
             yt.title = "Ditto"
@@ -312,7 +346,10 @@ enum SnapshotRenderer {
 
 /// Draws a demo album cover so snapshot renders don't depend on network access.
 enum DemoArtwork {
-    static func makeCoverPNG() -> Data? {
+    enum Style { case sunset, ocean }
+
+    static func makeCoverPNG(style: Style = .sunset) -> Data? {
+        let ocean = style == .ocean
         let size: CGFloat = 600
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -334,10 +371,10 @@ enum DemoArtwork {
             )
         }
 
-        // Deep navy to violet sky.
+        // Deep navy to violet sky (sunset) or deep teal to sea blue (ocean).
         let sky = CGGradient(
             colorsSpace: colorSpace,
-            colors: [color(0x0B1026), color(0x1B1B4B), color(0x4A1D6B)] as CFArray,
+            colors: (ocean ? [color(0x05131F), color(0x0B3142), color(0x11606E)] : [color(0x0B1026), color(0x1B1B4B), color(0x4A1D6B)]) as CFArray,
             locations: [0, 0.55, 1]
         )!
         ctx.drawLinearGradient(sky, start: CGPoint(x: 0, y: size), end: CGPoint(x: 0, y: 0), options: [])
@@ -346,14 +383,14 @@ enum DemoArtwork {
         let sunCenter = CGPoint(x: 300, y: 340)
         let sunGradient = CGGradient(
             colorsSpace: colorSpace,
-            colors: [color(0xFFD166), color(0xFF5E8A), color(0xE0247F)] as CFArray,
+            colors: (ocean ? [color(0xD9FBFF), color(0x5FD4E8), color(0x1F8FB0)] : [color(0xFFD166), color(0xFF5E8A), color(0xE0247F)]) as CFArray,
             locations: [0, 0.5, 1]
         )!
         ctx.saveGState()
         ctx.addEllipse(in: CGRect(x: sunCenter.x - 150, y: sunCenter.y - 150, width: 300, height: 300))
         ctx.clip()
         ctx.drawLinearGradient(sunGradient, start: CGPoint(x: 0, y: 490), end: CGPoint(x: 0, y: 190), options: [])
-        ctx.setFillColor(color(0x1B1B4B))
+        ctx.setFillColor(ocean ? color(0x0B3142) : color(0x1B1B4B))
         for index in 0..<6 {
             let y = 240 - CGFloat(index) * 18
             ctx.fill(CGRect(x: 140, y: y, width: 320, height: CGFloat(4 + index * 2)))
@@ -363,13 +400,13 @@ enum DemoArtwork {
         // Sun glow.
         let glow = CGGradient(
             colorsSpace: colorSpace,
-            colors: [color(0xFF5E8A, 0.5), color(0xFF5E8A, 0.0)] as CFArray,
+            colors: (ocean ? [color(0x5FD4E8, 0.5), color(0x5FD4E8, 0.0)] : [color(0xFF5E8A, 0.5), color(0xFF5E8A, 0.0)]) as CFArray,
             locations: [0, 1]
         )!
         ctx.drawRadialGradient(glow, startCenter: sunCenter, startRadius: 120, endCenter: sunCenter, endRadius: 320, options: [])
 
         // Horizon grid.
-        ctx.setStrokeColor(color(0xFF4FA3, 0.85))
+        ctx.setStrokeColor(ocean ? color(0x5EEAD4, 0.8) : color(0xFF4FA3, 0.85))
         ctx.setLineWidth(2.5)
         for index in 0..<9 {
             let y = CGFloat(index) * 22 + 10
@@ -383,7 +420,7 @@ enum DemoArtwork {
         ctx.strokePath()
 
         // Horizon glow line.
-        ctx.setStrokeColor(color(0xFF7AB8, 0.9))
+        ctx.setStrokeColor(ocean ? color(0x99F6E4, 0.9) : color(0xFF7AB8, 0.9))
         ctx.setLineWidth(4)
         ctx.move(to: CGPoint(x: 0, y: 200))
         ctx.addLine(to: CGPoint(x: size, y: 200))

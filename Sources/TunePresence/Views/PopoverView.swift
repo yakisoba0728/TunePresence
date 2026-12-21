@@ -20,6 +20,10 @@ struct PopoverView: View {
         return np
     }
 
+    private var accent: AccentPalette {
+        model.artworkStore.palette(for: snapshot)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -51,8 +55,11 @@ struct PopoverView: View {
         }
         .frame(width: 364)
         .background(
-            PopoverBackground(backdrop: model.artworkStore.backdrop(for: snapshot))
-                .ignoresSafeArea()
+            PopoverBackground(
+                backdrop: model.artworkStore.backdrop(for: snapshot),
+                accent: accent
+            )
+            .ignoresSafeArea()
         )
         .localizedLayoutDirection(l10n)
         .task(id: snapshot?.trackKey) {
@@ -69,7 +76,7 @@ struct PopoverView: View {
             AppMark(size: 23)
             Text("TunePresence")
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.92))
+                .foregroundStyle(.primary.opacity(0.9))
             Spacer()
             ConnectionPill(state: controller.connection, l10n: l10n)
                 .help(connectionHelp)
@@ -100,8 +107,9 @@ struct PopoverView: View {
     // MARK: Playing
 
     private func playingContent(_ np: NowPlaying) -> some View {
-        VStack(spacing: 0) {
-            artwork(np)
+        let palette = accent
+        return VStack(spacing: 0) {
+            artwork(np, palette: palette)
 
             VStack(spacing: 3) {
                 Text(np.title)
@@ -111,8 +119,8 @@ struct PopoverView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(np.artist.isEmpty ? " " : np.artist)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(.primary.opacity(0.78))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.textColor(for: colorScheme))
                     .lineLimit(1)
                 if !np.album.isEmpty {
                     Text(np.album)
@@ -133,14 +141,14 @@ struct PopoverView: View {
 
             let controllable = controller.canControlPlayback && np.isControllable
             if controller.options.showProgress && np.duration > 0 {
-                ProgressSection(snapshot: np, onSeek: controllable ? { fraction in
+                ProgressSection(snapshot: np, accent: palette, onSeek: controllable ? { fraction in
                     Task { await model.seek(toFraction: fraction) }
                 } : nil)
                 .padding(.top, 12)
             }
 
             if controllable {
-                transportControls(np)
+                transportControls(np, palette: palette)
                     .padding(.top, 12)
             }
 
@@ -162,15 +170,15 @@ struct PopoverView: View {
     private func chip(icon: String, text: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9.5, weight: .bold))
             Text(text)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Capsule().fill(.primary.opacity(0.06)))
+        .background(Capsule().fill(.primary.opacity(0.055)))
         .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
     }
 
@@ -178,33 +186,27 @@ struct PopoverView: View {
         Link(destination: url) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .heavy))
+                    .font(.system(size: 9.5, weight: .heavy))
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(.primary.opacity(0.88))
+            .foregroundStyle(.primary.opacity(0.85))
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(Capsule().fill(.primary.opacity(0.07)))
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5))
+            .background(Capsule().fill(.primary.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
         }
         .buttonStyle(PressButtonStyle())
     }
 
-    private func artwork(_ np: NowPlaying) -> some View {
+    private func artwork(_ np: NowPlaying, palette: AccentPalette) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Theme.violet.opacity(0.85), Theme.pink.opacity(0.85)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(palette.gradient)
             Image(systemName: "music.note")
                 .font(.system(size: 64, weight: .bold))
-                .foregroundStyle(.white.opacity(0.35))
+                .foregroundStyle(.white.opacity(0.32))
 
             if let image = model.artworkStore.image(for: np) {
                 Image(nsImage: image)
@@ -214,45 +216,46 @@ struct PopoverView: View {
             }
 
             if np.state == .paused {
-                Color.black.opacity(0.22)
+                Color.black.opacity(0.24)
                     .transition(.opacity)
             }
         }
-        .frame(width: 264, height: 264)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .frame(width: 256, height: 256)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.13 : 0.32), lineWidth: 1)
         )
         .overlay(alignment: .topLeading) {
             if np.state == .paused {
                 HStack(spacing: 4) {
                     Image(systemName: "pause.fill")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8.5, weight: .bold))
                     Text(l10n.t("popover.pausedBadge"))
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-                .padding(12)
+                .padding(.vertical, 5.5)
+                .background(Color.black.opacity(0.42), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                .padding(11)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             EqualizerBadge(playing: np.state == .playing)
         }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.48 : 0.24), radius: 22, x: 0, y: 12)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.2), radius: 20, x: 0, y: 12)
+        .shadow(color: palette.primaryColor.opacity(colorScheme == .dark ? 0.22 : 0.14), radius: 30, x: 0, y: 18)
         .animation(.easeInOut(duration: 0.3), value: np.trackKey)
         .animation(.easeInOut(duration: 0.2), value: np.state)
     }
 
-    private func transportControls(_ np: NowPlaying) -> some View {
+    private func transportControls(_ np: NowPlaying, palette: AccentPalette) -> some View {
         HStack(spacing: 30) {
             HoverIconButton(
                 systemName: "backward.fill",
-                size: 19,
+                size: 18,
                 frameSize: 42,
                 help: l10n.t("popover.previous")
             ) {
@@ -264,25 +267,25 @@ struct PopoverView: View {
             } label: {
                 ZStack {
                     Circle()
-                        .fill(Theme.accent)
+                        .fill(palette.gradient)
                     Circle()
                         .fill(
                             LinearGradient(
-                                colors: [.white.opacity(0.30), .white.opacity(0.0)],
+                                colors: [.white.opacity(0.28), .white.opacity(0.0)],
                                 startPoint: .top,
                                 endPoint: .center
                             )
                         )
                     Circle()
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
+                        .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
                     Image(systemName: np.state == .playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundStyle(.white)
                         .offset(x: np.state == .playing ? 0 : 2)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .frame(width: 58, height: 58)
-                .shadow(color: Theme.pink.opacity(0.45), radius: 13, x: 0, y: 6)
+                .frame(width: 56, height: 56)
+                .shadow(color: palette.primaryColor.opacity(0.4), radius: 12, x: 0, y: 6)
                 .contentShape(Circle())
             }
             .buttonStyle(PressButtonStyle())
@@ -290,7 +293,7 @@ struct PopoverView: View {
 
             HoverIconButton(
                 systemName: "forward.fill",
-                size: 19,
+                size: 18,
                 frameSize: 42,
                 help: l10n.t("popover.next")
             ) {
@@ -302,62 +305,84 @@ struct PopoverView: View {
     // MARK: Empty state
 
     private var emptyContent: some View {
-        VStack(spacing: 0) {
+        let palette = AccentPalette.fallback
+        return VStack(spacing: 0) {
             ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.15, green: 0.13, blue: 0.42),
-                                Color(red: 0.36, green: 0.16, blue: 0.58),
-                                Color(red: 0.76, green: 0.15, blue: 0.46),
+                                Color(red: 0.10, green: 0.10, blue: 0.17),
+                                Color(red: 0.13, green: 0.11, blue: 0.22),
                             ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
+                // Soft accent glow in the corner, sampled from the default palette.
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [Theme.coral.opacity(0.75), Theme.coral.opacity(0.0)],
+                            colors: [palette.primaryColor.opacity(0.42), palette.primaryColor.opacity(0.0)],
                             center: .center,
                             startRadius: 0,
-                            endRadius: 130
+                            endRadius: 150
                         )
                     )
-                    .frame(width: 260, height: 260)
-                    .offset(x: 84, y: 92)
+                    .frame(width: 300, height: 300)
+                    .offset(x: 92, y: 104)
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [Theme.indigo.opacity(0.9), Theme.indigo.opacity(0.0)],
+                            colors: [palette.secondaryColor.opacity(0.34), palette.secondaryColor.opacity(0.0)],
                             center: .center,
                             startRadius: 0,
-                            endRadius: 130
+                            endRadius: 140
                         )
                     )
-                    .frame(width: 260, height: 260)
-                    .offset(x: -84, y: -92)
-                Circle()
-                    .strokeBorder(.white.opacity(0.10), lineWidth: 1)
-                    .frame(width: 196, height: 196)
-                Circle()
-                    .strokeBorder(.white.opacity(0.08), lineWidth: 1)
-                    .frame(width: 146, height: 146)
-                Image(systemName: "music.note")
-                    .font(.system(size: 60, weight: .bold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-            }
-            .frame(width: 264, height: 264)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(.white.opacity(0.16), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.2), radius: 22, x: 0, y: 12)
+                    .frame(width: 280, height: 280)
+                    .offset(x: -96, y: -104)
 
-            VStack(spacing: 6) {
+                // A quiet vinyl record illustration.
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.10), Color.white.opacity(0.035)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 178, height: 178)
+                    ForEach([148.0, 128.0, 108.0], id: \.self) { diameter in
+                        Circle()
+                            .strokeBorder(.white.opacity(0.07), lineWidth: 1)
+                            .frame(width: diameter, height: diameter)
+                    }
+                    Circle()
+                        .fill(palette.gradient)
+                        .frame(width: 74, height: 74)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+                        )
+                        .shadow(color: palette.primaryColor.opacity(0.45), radius: 12, y: 4)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                }
+                .rotationEffect(.degrees(-12))
+            }
+            .frame(width: 256, height: 256)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(.white.opacity(0.10), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.2), radius: 20, x: 0, y: 12)
+
+            VStack(spacing: 5) {
                 Text(l10n.t("popover.notPlaying"))
                     .font(.system(size: 19, weight: .bold))
                 Text(controller.isMusicRunning ? l10n.t("popover.notPlayingHint") : l10n.t("popover.musicNotRunning"))
@@ -374,20 +399,20 @@ struct PopoverView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "music.note")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11.5, weight: .bold))
                     Text(l10n.t("popover.openMusic"))
                         .font(.system(size: 13, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 9)
-                .background(Capsule().fill(Theme.accent))
+                .background(Capsule().fill(palette.gradient))
                 .overlay(
                     Capsule().fill(
-                        LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center)
+                        LinearGradient(colors: [.white.opacity(0.2), .clear], startPoint: .top, endPoint: .center)
                     )
                 )
-                .shadow(color: Theme.pink.opacity(0.35), radius: 9, y: 4)
+                .shadow(color: palette.primaryColor.opacity(0.32), radius: 9, y: 4)
             }
             .buttonStyle(PressButtonStyle())
             .padding(.top, 16)
@@ -465,6 +490,7 @@ struct PopoverView: View {
 /// Smooth ambient backdrop derived from the album artwork + material.
 struct PopoverBackground: View {
     let backdrop: NSImage?
+    let accent: AccentPalette
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -476,13 +502,13 @@ struct PopoverBackground: View {
                     .interpolation(.high)
                     .scaledToFill()
                     .frame(minWidth: 420, minHeight: 780)
-                    .saturation(1.7)
-                    .opacity(colorScheme == .dark ? 0.78 : 0.52)
+                    .saturation(1.55)
+                    .opacity(colorScheme == .dark ? 0.72 : 0.46)
                 Color(nsColor: .windowBackgroundColor)
-                    .opacity(colorScheme == .dark ? 0.32 : 0.5)
+                    .opacity(colorScheme == .dark ? 0.34 : 0.52)
             } else {
-                blob(Theme.pink, opacity: colorScheme == .dark ? 0.34 : 0.2, size: 440, x: 160, y: 280)
-                blob(Theme.indigo, opacity: colorScheme == .dark ? 0.36 : 0.18, size: 440, x: -160, y: -280)
+                blob(accent.primaryColor, opacity: colorScheme == .dark ? 0.26 : 0.14, size: 460, x: 170, y: 300)
+                blob(accent.secondaryColor, opacity: colorScheme == .dark ? 0.24 : 0.12, size: 460, x: -170, y: -300)
             }
             Rectangle()
                 .fill(.ultraThinMaterial)
@@ -510,6 +536,7 @@ struct PopoverBackground: View {
 /// Live progress bar with elapsed/remaining labels. Click or drag to seek.
 struct ProgressSection: View {
     let snapshot: NowPlaying
+    var accent: AccentPalette = .fallback
     var onSeek: ((Double) -> Void)?
 
     @State private var dragFraction: Double?
@@ -529,11 +556,11 @@ struct ProgressSection: View {
                     let knobSize: CGFloat = (hovering || dragFraction != nil) ? 14 : 10
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(.primary.opacity(0.11))
-                            .frame(height: 6)
+                            .fill(.primary.opacity(0.10))
+                            .frame(height: 5)
                         Capsule()
-                            .fill(Theme.accentHorizontal)
-                            .frame(width: max(knobSize, width * fraction), height: 6)
+                            .fill(accent.horizontalGradient)
+                            .frame(width: max(knobSize, width * fraction), height: 5)
                         Circle()
                             .fill(.white)
                             .frame(width: knobSize, height: knobSize)
@@ -570,6 +597,5 @@ struct ProgressSection: View {
         }
         // Keep the timeline physically left-to-right even in right-to-left languages.
         .environment(\.layoutDirection, .leftToRight)
-        .help(onSeek == nil ? "" : " ")
     }
 }

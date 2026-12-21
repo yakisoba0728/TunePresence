@@ -136,8 +136,6 @@ enum SpanishStrings {
         // About
         "settings.about": "Acerca de",
         "settings.disclaimer": "No está afiliado a Apple ni a Discord.",
-        "settings.about.creditsTitle": "Créditos",
-        "settings.about.credits": "Inspirado en apple-music-discord-rpc de NextFire y Applepie-RPC de Skyline-23. Creado con SwiftUI y el protocolo IPC de Discord.",
         "settings.about.license": "Publicado bajo la Licencia MIT.",
         "settings.about.madeWith": "Hecho para macOS",
         "settings.about.github": "Ver en GitHub",
@@ -298,8 +296,6 @@ enum FrenchStrings {
         // About
         "settings.about": "À propos",
         "settings.disclaimer": "Non affilié à Apple ni à Discord.",
-        "settings.about.creditsTitle": "Crédits",
-        "settings.about.credits": "Inspiré par apple-music-discord-rpc de NextFire et Applepie-RPC de Skyline-23. Développé avec SwiftUI et le protocole Discord IPC.",
         "settings.about.license": "Publié sous licence MIT.",
         "settings.about.madeWith": "Conçu pour macOS",
         "settings.about.github": "Voir sur GitHub",
@@ -460,8 +456,6 @@ enum GermanStrings {
         // About
         "settings.about": "Über",
         "settings.disclaimer": "Nicht mit Apple oder Discord verbunden.",
-        "settings.about.creditsTitle": "Credits",
-        "settings.about.credits": "Inspiriert von apple-music-discord-rpc von NextFire und Applepie-RPC von Skyline-23. Entwickelt mit SwiftUI und dem Discord-IPC-Protokoll.",
         "settings.about.license": "Veröffentlicht unter der MIT-Lizenz.",
         "settings.about.madeWith": "Für macOS gemacht",
         "settings.about.github": "Auf GitHub ansehen",
@@ -622,8 +616,6 @@ enum PortugueseBrazilStrings {
         // About
         "settings.about": "Sobre",
         "settings.disclaimer": "Não afiliado à Apple nem ao Discord.",
-        "settings.about.creditsTitle": "Créditos",
-        "settings.about.credits": "Inspirado em apple-music-discord-rpc, de NextFire, e Applepie-RPC, de Skyline-23. Desenvolvido com SwiftUI e o protocolo IPC do Discord.",
         "settings.about.license": "Distribuído sob a Licença MIT.",
         "settings.about.madeWith": "Feito para macOS",
         "settings.about.github": "Ver no GitHub",
@@ -784,8 +776,6 @@ enum ItalianStrings {
         // About
         "settings.about": "Informazioni",
         "settings.disclaimer": "Non affiliato ad Apple né a Discord.",
-        "settings.about.creditsTitle": "Crediti",
-        "settings.about.credits": "Ispirato ad apple-music-discord-rpc di NextFire e Applepie-RPC di Skyline-23. Realizzato con SwiftUI e il protocollo Discord IPC.",
         "settings.about.license": "Distribuito con licenza MIT.",
         "settings.about.madeWith": "Realizzato per macOS",
         "settings.about.github": "Visualizza su GitHub",
@@ -946,8 +936,6 @@ enum DutchStrings {
         // About
         "settings.about": "Over",
         "settings.disclaimer": "Niet gelieerd aan Apple of Discord.",
-        "settings.about.creditsTitle": "Credits",
-        "settings.about.credits": "Geïnspireerd door apple-music-discord-rpc van NextFire en Applepie-RPC van Skyline-23. Gebouwd met SwiftUI en het Discord IPC-protocol.",
         "settings.about.license": "Uitgebracht onder de MIT-licentie.",
         "settings.about.madeWith": "Gemaakt voor macOS",
         "settings.about.github": "Bekijken op GitHub",

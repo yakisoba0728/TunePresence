@@ -137,8 +137,6 @@ enum JapaneseStrings {
         // About
         "settings.about": "情報",
         "settings.disclaimer": "AppleおよびDiscordとは提携していません。",
-        "settings.about.creditsTitle": "クレジット",
-        "settings.about.credits": "NextFireによるapple-music-discord-rpcと、Skyline-23によるApplepie-RPCにインスパイアされました。SwiftUIとDiscord IPCプロトコルで構築されています。",
         "settings.about.license": "MITライセンスの下で公開されています。",
         "settings.about.madeWith": "macOSのために制作",
         "settings.about.github": "GitHubで見る",
@@ -299,8 +297,6 @@ enum ChineseSimplifiedStrings {
         // About
         "settings.about": "关于",
         "settings.disclaimer": "与 Apple 或 Discord 无关联。",
-        "settings.about.creditsTitle": "致谢",
-        "settings.about.credits": "灵感来自 NextFire 的 apple-music-discord-rpc 和 Skyline-23 的 Applepie-RPC。使用 SwiftUI 和 Discord IPC 协议构建。",
         "settings.about.license": "基于 MIT 许可证发布。",
         "settings.about.madeWith": "专为 macOS 打造",
         "settings.about.github": "在 GitHub 上查看",
@@ -461,8 +457,6 @@ enum ChineseTraditionalStrings {
         // About
         "settings.about": "關於",
         "settings.disclaimer": "與 Apple 或 Discord 無關聯。",
-        "settings.about.creditsTitle": "致謝",
-        "settings.about.credits": "靈感來自 NextFire 的 apple-music-discord-rpc 與 Skyline-23 的 Applepie-RPC。以 SwiftUI 和 Discord IPC 協定打造。",
         "settings.about.license": "依 MIT 授權條款釋出。",
         "settings.about.madeWith": "為 macOS 精心打造",
         "settings.about.github": "在 GitHub 上檢視",
@@ -623,8 +617,6 @@ enum VietnameseStrings {
         // About
         "settings.about": "Giới thiệu",
         "settings.disclaimer": "Không liên kết với Apple hoặc Discord.",
-        "settings.about.creditsTitle": "Ghi công",
-        "settings.about.credits": "Lấy cảm hứng từ apple-music-discord-rpc của NextFire và Applepie-RPC của Skyline-23. Được xây dựng bằng SwiftUI và giao thức Discord IPC.",
         "settings.about.license": "Phát hành theo Giấy phép MIT.",
         "settings.about.madeWith": "Dành cho macOS",
         "settings.about.github": "Xem trên GitHub",
@@ -785,8 +777,6 @@ enum ThaiStrings {
         // About
         "settings.about": "เกี่ยวกับ",
         "settings.disclaimer": "ไม่มีความเกี่ยวข้องกับ Apple หรือ Discord",
-        "settings.about.creditsTitle": "เครดิต",
-        "settings.about.credits": "ได้รับแรงบันดาลใจจาก apple-music-discord-rpc โดย NextFire และ Applepie-RPC โดย Skyline-23 สร้างด้วย SwiftUI และโปรโตคอล Discord IPC",
         "settings.about.license": "เผยแพร่ภายใต้ MIT License",
         "settings.about.madeWith": "สร้างมาเพื่อ macOS",
         "settings.about.github": "ดูบน GitHub",
@@ -947,8 +937,6 @@ enum IndonesianStrings {
         // About
         "settings.about": "Tentang",
         "settings.disclaimer": "Tidak berafiliasi dengan Apple atau Discord.",
-        "settings.about.creditsTitle": "Kredit",
-        "settings.about.credits": "Terinspirasi oleh apple-music-discord-rpc karya NextFire dan Applepie-RPC karya Skyline-23. Dibangun dengan SwiftUI dan protokol Discord IPC.",
         "settings.about.license": "Dirilis di bawah Lisensi MIT.",
         "settings.about.madeWith": "Dibuat untuk macOS",
         "settings.about.github": "Lihat di GitHub",

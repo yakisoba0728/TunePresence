@@ -7,6 +7,34 @@ enum AppLinks {
     static let repository = URL(string: "https://github.com/yakisoba0728/TunePresence")!
 }
 
+
+/// Accent colours sampled from the current album artwork so the panel quietly adapts to each cover.
+struct AccentPalette: Equatable {
+    let primary: NSColor
+    let secondary: NSColor
+
+    static let fallback = AccentPalette(
+        primary: NSColor(srgbRed: 0.97, green: 0.27, blue: 0.40, alpha: 1),
+        secondary: NSColor(srgbRed: 0.52, green: 0.30, blue: 0.93, alpha: 1)
+    )
+
+    var primaryColor: Color { Color(nsColor: primary) }
+    var secondaryColor: Color { Color(nsColor: secondary) }
+
+    var gradient: LinearGradient {
+        LinearGradient(colors: [primaryColor, secondaryColor], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var horizontalGradient: LinearGradient {
+        LinearGradient(colors: [primaryColor, secondaryColor], startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// A readable tint of the accent for text on the given appearance.
+    func textColor(for scheme: ColorScheme) -> Color {
+        primaryColor.mix(with: scheme == .dark ? .white : .black, by: scheme == .dark ? 0.34 : 0.16)
+    }
+}
+
 /// Shared visual language for TunePresence.
 enum Theme {
     static let coral = Color(red: 1.00, green: 0.24, blue: 0.36)
@@ -146,14 +174,14 @@ struct EqualizerBadge: View {
                     let wave = playing ? (sin(t * (5.0 + Double(index) * 1.1) + phase) * 0.5 + 0.5) : 0.12
                     Capsule()
                         .fill(.white)
-                        .frame(width: 3, height: 5 + 11 * wave)
+                        .frame(width: 2.5, height: 4 + 10 * wave)
                 }
             }
-            .frame(width: 36, height: 28)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            .frame(width: 34, height: 26)
+            .background(Color.black.opacity(0.36), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
         }
-        .padding(12)
+        .padding(11)
     }
 }
 

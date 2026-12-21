@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/yakisoba0728/TunePresence/security/advisories/new
+    about: Please report security issues privately, not as public issues.
+  - name: Contributing guide
+    url: https://github.com/yakisoba0728/TunePresence/blob/main/CONTRIBUTING.md
+    about: Dev setup, adding a language, adding a player, and what makes a good pull request.

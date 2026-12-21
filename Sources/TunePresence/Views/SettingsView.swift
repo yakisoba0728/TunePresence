@@ -112,9 +112,9 @@ struct SettingsHero: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Theme.violet.opacity(0.18),
-                            Theme.pink.opacity(0.11),
-                            Theme.coral.opacity(0.07),
+                            Color(nsColor: .controlBackgroundColor).opacity(0.78),
+                            Theme.violet.opacity(0.10),
+                            Theme.pink.opacity(0.06),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -736,17 +736,6 @@ private struct AboutSettingsTab: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
 
-            SettingsCard(title: l10n.t("settings.about.creditsTitle"), systemImage: "heart.fill", tint: Theme.pink) {
-                Text(l10n.t("settings.about.credits"))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                CardDivider()
-                Text(l10n.t("settings.about.license"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-            }
-
             Link(destination: AppLinks.repository) {
                 HStack(spacing: 11) {
                     Image(systemName: "chevron.left.forwardslash.chevron.right")
@@ -782,10 +771,16 @@ private struct AboutSettingsTab: View {
             }
             .buttonStyle(.plain)
 
-            Text(l10n.t("settings.disclaimer"))
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity)
+            VStack(spacing: 4) {
+                Text(l10n.t("settings.about.license"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(l10n.t("settings.disclaimer"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 2)
         }
     }
 }

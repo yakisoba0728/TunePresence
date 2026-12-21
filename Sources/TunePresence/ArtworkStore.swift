@@ -12,6 +12,8 @@ final class ArtworkStore {
     private(set) var images: [String: NSImage] = [:]
     /// Tiny downscaled copies of the artwork used as smooth ambient backdrops.
     private(set) var backdrops: [String: NSImage] = [:]
+    /// Accent colours sampled from each cover, used to tint the panel's controls.
+    private(set) var palettes: [String: AccentPalette] = [:]
 
     @ObservationIgnored private var localTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var remoteTasks: [String: Task<Void, Never>] = [:]
@@ -34,6 +36,12 @@ final class ArtworkStore {
     func backdrop(for snapshot: NowPlaying?) -> NSImage? {
         guard let snapshot else { return nil }
         return backdrops[snapshot.trackKey]
+    }
+
+    /// Accent palette for the snapshot's cover, or the app's default palette when no cover is loaded yet.
+    func palette(for snapshot: NowPlaying?) -> AccentPalette {
+        guard let snapshot, let palette = palettes[snapshot.trackKey] else { return .fallback }
+        return palette
     }
 
     /// Starts loading artwork for the snapshot if it is not cached yet.
@@ -91,20 +99,25 @@ final class ArtworkStore {
 
     private func store(_ image: NSImage, for key: String) {
         images[key] = image
-        backdrops[key] = Self.makeBackdrop(from: image)
+        if let derived = Self.makeBackdrop(from: image) {
+            backdrops[key] = derived.backdrop
+            palettes[key] = derived.palette
+        }
         order.removeAll { $0 == key }
         order.append(key)
         while order.count > maxCachedImages {
             let evicted = order.removeFirst()
             images[evicted] = nil
             backdrops[evicted] = nil
+            palettes[evicted] = nil
             localAttempted.remove(evicted)
             remoteAttempted.remove(evicted)
         }
     }
 
-    /// Downscales the artwork to a 20x20 bitmap; upscaled again it becomes a smooth color wash.
-    private static func makeBackdrop(from image: NSImage) -> NSImage? {
+    /// Downscales the artwork to a 20x20 bitmap: upscaled again it becomes a smooth colour wash,
+    /// and its pixels are sampled to derive the panel's accent colours.
+    private static func makeBackdrop(from image: NSImage) -> (backdrop: NSImage, palette: AccentPalette)? {
         let side = 20
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -127,7 +140,58 @@ final class ArtworkStore {
         NSGraphicsContext.restoreGraphicsState()
         let small = NSImage(size: NSSize(width: side, height: side))
         small.addRepresentation(rep)
-        return small
+        return (small, palette(from: rep))
+    }
+
+    /// Averages the cover's pixels (favouring colourful, mid-bright ones) into a two-colour accent palette.
+    private static func palette(from rep: NSBitmapImageRep) -> AccentPalette {
+        var sumR = 0.0, sumG = 0.0, sumB = 0.0, totalWeight = 0.0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let r = Double(color.redComponent), g = Double(color.greenComponent), b = Double(color.blueComponent)
+                let maxC = max(r, g, b), minC = min(r, g, b)
+                let saturation = maxC > 0 ? (maxC - minC) / maxC : 0
+                let brightness = maxC
+                // Skip pure black/white and let saturated mid-tones dominate the average.
+                let weight = 0.12 + saturation * 1.5 + (brightness > 0.12 && brightness < 0.96 ? 0.25 : 0)
+                sumR += r * weight
+                sumG += g * weight
+                sumB += b * weight
+                totalWeight += weight
+            }
+        }
+        guard totalWeight > 0 else { return .fallback }
+        let average = NSColor(srgbRed: sumR / totalWeight, green: sumG / totalWeight, blue: sumB / totalWeight, alpha: 1)
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        average.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        guard saturation > 0.06 else { return .fallback }
+        let primary = NSColor(
+            hue: hue,
+            saturation: min(max(saturation * 1.05, 0.62), 0.9),
+            brightness: min(max(brightness, 0.78), 0.96),
+            alpha: 1
+        )
+        // Pick a neighbouring hue that pairs naturally with the dominant one:
+        // pink/red drifts toward violet, yellow/green toward teal, cyan/blue toward indigo.
+        let offset: CGFloat
+        if hue >= 0.78 {
+            offset = -0.16
+        } else if hue < 0.16 {
+            offset = -0.08
+        } else if hue < 0.45 {
+            offset = 0.07
+        } else {
+            offset = 0.075
+        }
+        let secondaryHue = (hue + offset + 1).truncatingRemainder(dividingBy: 1)
+        let secondary = NSColor(
+            hue: secondaryHue,
+            saturation: min(max(saturation * 0.98, 0.58), 0.88),
+            brightness: min(max(brightness * 0.9, 0.7), 0.9),
+            alpha: 1
+        )
+        return AccentPalette(primary: primary, secondary: secondary)
     }
 
     func clear() {
@@ -139,6 +203,7 @@ final class ArtworkStore {
         remoteAttempted.removeAll()
         images.removeAll()
         backdrops.removeAll()
+        palettes.removeAll()
         order.removeAll()
     }
 }

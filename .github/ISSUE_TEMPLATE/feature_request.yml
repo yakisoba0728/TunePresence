@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest a new player, an improvement or a design idea
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to see?
+      description: Describe the problem or idea. Screenshots or mockups are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - New player or source
+        - Browser extension
+        - Discord presence options
+        - Panel or settings design
+        - Translation
+        - Documentation
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you've already tried or considered
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I'd be happy to work on this myself (with some guidance if needed)
+          required: false

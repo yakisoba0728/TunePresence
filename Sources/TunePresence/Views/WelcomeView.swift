@@ -102,19 +102,14 @@ struct WelcomeView: View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [tint.opacity(0.85), tint.opacity(0.55)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(.white.opacity(0.07))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.white.opacity(0.09), lineWidth: 0.5)
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(tint)
             }
             .frame(width: 36, height: 36)
-            .shadow(color: tint.opacity(0.35), radius: 6, y: 3)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -229,15 +224,14 @@ private struct WelcomeBackground: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.10, green: 0.07, blue: 0.19),
-                    Color(red: 0.05, green: 0.045, blue: 0.11),
+                    Color(red: 0.075, green: 0.07, blue: 0.115),
+                    Color(red: 0.042, green: 0.042, blue: 0.07),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            glow(Theme.coral, opacity: 0.5, size: 660, x: 190, y: -250)
-            glow(Theme.indigo, opacity: 0.62, size: 660, x: -200, y: 270)
-            glow(Theme.magenta, opacity: 0.32, size: 480, x: 60, y: 30)
+            glow(Theme.coral, opacity: 0.34, size: 780, x: 220, y: -310)
+            glow(Theme.violet, opacity: 0.30, size: 720, x: -230, y: 330)
         }
         .ignoresSafeArea()
         .clipped()
@@ -247,7 +241,7 @@ private struct WelcomeBackground: View {
         Circle()
             .fill(
                 RadialGradient(
-                    colors: [color.opacity(opacity), color.opacity(opacity * 0.5), color.opacity(opacity * 0.12), color.opacity(0)],
+                    colors: [color.opacity(opacity), color.opacity(opacity * 0.45), color.opacity(opacity * 0.1), color.opacity(0)],
                     center: .center,
                     startRadius: 0,
                     endRadius: size / 2

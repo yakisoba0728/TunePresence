@@ -134,8 +134,6 @@ enum EnglishStrings {
         // About
         "settings.about": "About",
         "settings.disclaimer": "Not affiliated with Apple or Discord.",
-        "settings.about.creditsTitle": "Credits",
-        "settings.about.credits": "Inspired by apple-music-discord-rpc by NextFire and Applepie-RPC by Skyline-23. Built with SwiftUI and the Discord IPC protocol.",
         "settings.about.license": "Released under the MIT License.",
         "settings.about.madeWith": "Made for macOS",
         "settings.about.github": "View on GitHub",

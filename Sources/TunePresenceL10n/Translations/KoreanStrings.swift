@@ -134,8 +134,6 @@ enum KoreanStrings {
         // About
         "settings.about": "정보",
         "settings.disclaimer": "Apple 및 Discord와 무관한 비공식 앱입니다.",
-        "settings.about.creditsTitle": "크레딧",
-        "settings.about.credits": "NextFire의 apple-music-discord-rpc와 Skyline-23의 Applepie-RPC에서 영감을 받았습니다. SwiftUI와 Discord IPC 프로토콜로 만들었습니다.",
         "settings.about.license": "MIT 라이선스로 배포됩니다.",
         "settings.about.madeWith": "macOS를 위해 제작",
         "settings.about.github": "GitHub에서 보기",
