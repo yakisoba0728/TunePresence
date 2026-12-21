@@ -14,6 +14,9 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+    env:
+      # Optional fine-grained token with write access to yakisoba0728/homebrew-tap.
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,3 +44,20 @@ jobs:
         with:
           files: dist/*.zip
           generate_release_notes: true
+
+      - name: Update Homebrew cask
+        if: startsWith(github.ref, 'refs/tags/v') && env.HOMEBREW_TAP_TOKEN != ''
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA=$(shasum -a 256 "dist/TunePresence-${VERSION}.zip" | awk '{print $1}')
+          git clone --quiet "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/yakisoba0728/homebrew-tap.git" tap
+          cd tap
+          sed -i '' -E "s/^  version \".*\"/  version \"${VERSION}\"/" Casks/tunepresence.rb
+          sed -i '' -E "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" Casks/tunepresence.rb
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "tunepresence ${VERSION}"
+            git push --quiet
+          fi

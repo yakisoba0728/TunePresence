@@ -45,6 +45,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if SnapshotRenderer.runIfRequested() { return }
         #endif
+        // Automation helper: `TunePresence --set-login-item on|off` updates the login item and exits.
+        // Handy for dotfiles and scripted setups.
+        if let index = CommandLine.arguments.firstIndex(of: "--set-login-item"),
+           index + 1 < CommandLine.arguments.count {
+            let requested = CommandLine.arguments[index + 1].lowercased()
+            let enable = ["on", "enable", "enabled", "true", "1", "yes"].contains(requested)
+            let loginItem = LaunchAtLogin()
+            let failure = loginItem.setEnabled(enable)
+            let state = loginItem.isEnabled ? "enabled" : "disabled"
+            print("TunePresence login item: \(state) (\(loginItem.mechanism))" + (failure.map { " — \($0)" } ?? ""))
+            exit(failure == nil ? 0 : 1)
+        }
         let model = AppModel.shared
         model.onShowMainWindow = { [weak self] in self?.showMainWindow() }
         model.settings.onMenuBarModeChange = { [weak self] mode in self?.applyMenuBarMode(mode, initial: false) }
