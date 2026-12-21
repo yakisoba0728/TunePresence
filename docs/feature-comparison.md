@@ -139,3 +139,16 @@ Still open by design (needs external accounts or infrastructure): Developer ID n
 - Committing third-party upload credentials (celian-hamon `config.json`).
 - Clearing presence on pause with no option (NextFire, AMDRPC, Rit3zh, Applepie) — TunePresence already offers the toggle.
 - Unmatched first-result artwork lookup (Sunsets, AM2D, Rit3zh) — TunePresence's strict matching is deliberately better.
+
+---
+
+## Post-comparison update: multi-source support (v1.2.0)
+
+After this comparison was written, TunePresence expanded from Apple Music-only to multiple sources:
+
+- **Spotify desktop** — direct AppleScript bridge (metadata, artwork URL, transport, seek).
+- **Tidal desktop and other players** — system-wide Now Playing via the private MediaRemote framework (read, transport, seek).
+- **YouTube Music, Spotify Web, Tidal Web and other web players** — optional Manifest V3 browser extension (`extension/`) that posts now-playing updates to a hardened loopback endpoint (`127.0.0.1:47391`).
+- **Source selection** — a pure, unit-tested selector follows whichever enabled source is playing (playing beats paused; extension > Apple Music > Spotify > system), with per-source toggles in *Settings → Sources*.
+
+This goes beyond every app in the comparison table (none supports more than one ecosystem), apart from Zephra's archived cross-platform Windows/macOS build and generic browser presences via PreMiD.

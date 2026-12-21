@@ -478,6 +478,14 @@ public actor DiscordIPCClient {
             close(newFD)
             throw DiscordIPCError.connectionFailed(reason)
         }
+        // Only talk to a socket owned by the current user. The search order includes world-writable
+        // locations (e.g. /tmp), where another local account could squat a fake Discord socket.
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        if getpeereid(newFD, &peerUID, &peerGID) != 0 || peerUID != getuid() {
+            close(newFD)
+            throw DiscordIPCError.connectionFailed("Refusing to use a Discord socket owned by another user.")
+        }
         return newFD
     }
 

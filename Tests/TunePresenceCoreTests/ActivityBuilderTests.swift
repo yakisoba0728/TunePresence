@@ -286,6 +286,54 @@ final class ActivityBuilderTests: XCTestCase {
         XCTAssertEqual(rendered, "Album Artist|VALORANT Music, Grabbitz & bbno$|Ticking Away - Single|Ticking Away|2020|Apple TV")
     }
 
+    func testHostileNumbersNeverTrap() {
+        var track = makeTrack()
+        track.duration = 1e308
+        track.position = 1e308
+        track.sampledAt = Date(timeIntervalSince1970: 1e300)
+        let activity = ActivityBuilder.activity(for: track, artwork: nil, options: PresenceOptions())
+        XCTAssertNotNil(activity)
+        let start = activity?.timestamps?.start ?? 0
+        let end = activity?.timestamps?.end ?? 0
+        XCTAssertGreaterThanOrEqual(end, start)
+        XCTAssertLessThanOrEqual(end, 9_000_000_000_000_000)
+
+        track.duration = .nan
+        track.position = .infinity
+        track.sampledAt = Date(timeIntervalSince1970: 1000)
+        let nanActivity = ActivityBuilder.activity(for: track, artwork: nil, options: PresenceOptions())
+        XCTAssertNil(nanActivity?.timestamps, "Non-finite durations must not produce timestamps")
+        XCTAssertEqual(ActivityBuilder.safeMilliseconds(.infinity), 0)
+        XCTAssertEqual(ActivityBuilder.safeMilliseconds(.nan), 0)
+        XCTAssertEqual(ActivityBuilder.safeMilliseconds(1e300), 9_000_000_000_000_000)
+    }
+
+    func testTemplatePlaceholdersInsideMetadataAreNotReExpanded() {
+        var options = PresenceOptions()
+        options.useCustomTemplate = true
+        options.detailsTemplate = "{title} • {album}"
+        options.stateTemplate = "{artist}"
+        let tricky = makeTrack(title: "{album}", artist: "{device}", album: "Real Album")
+        let activity = ActivityBuilder.activity(for: tricky, artwork: nil, options: options, airPlayDevice: "HomePod")
+        XCTAssertEqual(activity?.details, "{album} • Real Album")
+        XCTAssertEqual(activity?.state, "{device}")
+    }
+
+    func testAirPlayMentionStillAppliesToCustomTemplatesWithoutDeviceToken() {
+        var options = PresenceOptions()
+        options.useCustomTemplate = true
+        options.mentionAirPlayDevice = true
+        options.detailsTemplate = "{title}"
+        options.stateTemplate = "{artist}"
+        let appended = ActivityBuilder.activity(for: makeTrack(), artwork: nil, options: options, airPlayDevice: "HomePod")
+        XCTAssertEqual(appended?.state, "VALORANT Music, Grabbitz & bbno$ · HomePod")
+
+        // When the template already uses {device}, it must not be appended twice.
+        options.stateTemplate = "{artist} on {device}"
+        let explicit = ActivityBuilder.activity(for: makeTrack(), artwork: nil, options: options, airPlayDevice: "HomePod")
+        XCTAssertEqual(explicit?.state, "VALORANT Music, Grabbitz & bbno$ on HomePod")
+    }
+
     func testAirPlayDeviceIsAppendedWhenEnabled() {
         var options = PresenceOptions()
         options.mentionAirPlayDevice = true

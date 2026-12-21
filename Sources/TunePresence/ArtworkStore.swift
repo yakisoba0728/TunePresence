@@ -46,14 +46,14 @@ final class ArtworkStore {
         if !localAttempted.contains(key) {
             localAttempted.insert(key)
             localTasks[key] = Task { [weak self] in
-                let data = await self?.music.fetchArtworkData()
+                let data = await self?.music.fetchArtworkData(for: snapshot.trackKey)
                 guard let self else { return }
                 self.localTasks[key] = nil
                 if let data, let image = NSImage(data: data), Self.isUsable(image) {
-                    self.logger.info("Artwork source: Music.app (\(data.count, privacy: .public) bytes) for \(key, privacy: .public)")
+                    self.logger.info("Artwork source: source app (\(data.count, privacy: .public) bytes)")
                     self.store(image, for: key)
                 } else {
-                    self.logger.info("Music.app artwork unavailable for \(key, privacy: .public); using catalog artwork")
+                    self.logger.info("Source artwork unavailable; using catalog artwork")
                     self.loadRemote(for: key, urlString: remoteURL)
                 }
             }
@@ -71,26 +71,18 @@ final class ArtworkStore {
             guard let self else { return }
             self.remoteTasks[key] = nil
             if let image {
-                self.logger.info("Artwork source: catalog URL for \(key, privacy: .public)")
+                self.logger.info("Artwork source: catalog URL")
                 self.store(image, for: key)
             } else {
-                self.logger.error("Artwork download failed for \(key, privacy: .public)")
+                self.logger.error("Artwork download failed")
             }
         }
     }
 
     private static func downloadImage(from url: URL) async -> NSImage? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        request.setValue("TunePresence/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let image = NSImage(data: data), isUsable(image) else { return nil }
-            return image
-        } catch {
-            return nil
-        }
+        guard let data = await SafeImageDownloader.data(from: url.absoluteString, maxBytes: 8 * 1024 * 1024, timeout: 8),
+              let image = NSImage(data: data), isUsable(image) else { return nil }
+        return image
     }
 
     private static func isUsable(_ image: NSImage) -> Bool {

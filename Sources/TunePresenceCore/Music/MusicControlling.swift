@@ -15,6 +15,10 @@ public protocol MusicControlling: Sendable {
     /// Returns the raw artwork data of the current track (PNG/JPEG), if available.
     func fetchArtworkData() async -> Data?
 
+    /// Returns artwork data only if it still belongs to `trackKey` (prevents a source switch from
+    /// storing the new track's cover under the previous track's key).
+    func fetchArtworkData(for trackKey: String) async -> Data?
+
     /// Sends a transport command to Music.
     func send(_ command: PlaybackCommand) async
 
@@ -23,14 +27,25 @@ public protocol MusicControlling: Sendable {
 
     /// Moves the playback position of the current track to `time` seconds.
     func seek(to time: TimeInterval) async
+
+    /// Whether the currently active source supports transport commands and seeking.
+    func activeSourceSupportsControl() async -> Bool
 }
 
 public extension MusicControlling {
+    /// Simple bridges ignore the expected key and just return their current artwork.
+    func fetchArtworkData(for trackKey: String) async -> Data? {
+        await fetchArtworkData()
+    }
+
     /// Bridges that cannot query AirPlay return an empty array.
     func fetchActiveAirPlayDevices() async -> [String] { [] }
 
     /// Bridges that cannot seek do nothing.
     func seek(to time: TimeInterval) async {}
+
+    /// Simple bridges are always controllable.
+    func activeSourceSupportsControl() async -> Bool { true }
 }
 
 public enum MusicNotification {

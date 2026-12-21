@@ -148,7 +148,7 @@ enum SnapshotRenderer {
             )
             model.controller.start()
             try? await Task.sleep(for: .milliseconds(900))
-            for tab in [SettingsTab.general, .presence, .artwork, .advanced, .about] {
+            for tab in [SettingsTab.general, .sources, .presence, .artwork, .advanced, .about] {
                 snapshot(SettingsView(initialTab: tab).environment(model), name: "settings-\(tab.rawValue)-dark.png", in: directory, appearance: .darkAqua)
             }
             snapshot(SettingsView(initialTab: .general).environment(model), name: "settings-general-light.png", in: directory, appearance: .aqua)
@@ -165,6 +165,31 @@ enum SnapshotRenderer {
                 discordRunning: { true }
             )
             snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome.png", in: directory, appearance: .darkAqua)
+        case "youtube":
+            var yt = playing
+            yt.title = "Ditto"
+            yt.artist = "NewJeans"
+            yt.album = "OMG"
+            yt.trackID = "yt-demo"
+            yt.source = .youtubeMusic
+            yt.sourceName = "YouTube Music"
+            yt.sourceURL = "https://music.youtube.com/watch?v=abc123"
+            yt.isControllable = false
+            let settings = AppSettings(defaults: defaults)
+            let model = AppModel(
+                settings: settings,
+                music: DemoMusic(snapshot: yt, artworkData: cover),
+                catalog: DemoCatalog(result: artwork),
+                uploader: DemoUploader(),
+                discordClient: DemoDiscord(),
+                musicRunning: { true },
+                discordRunning: { true }
+            )
+            model.controller.start()
+            try? await Task.sleep(for: .milliseconds(900))
+            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
+            try? await Task.sleep(for: .milliseconds(500))
+            snapshot(PopoverView().environment(model), name: "popover-youtube-dark.png", in: directory, appearance: .darkAqua)
         case _ where variant.hasPrefix("locale-"):
             let code = String(variant.dropFirst("locale-".count))
             if let language = AppLanguage(rawValue: code) {

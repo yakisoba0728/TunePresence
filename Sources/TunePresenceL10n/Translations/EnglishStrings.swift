@@ -34,6 +34,7 @@ enum EnglishStrings {
 
         // Settings tabs
         "settings.tab.general": "General",
+        "settings.tab.sources": "Sources",
         "settings.tab.presence": "Presence",
         "settings.tab.artwork": "Artwork",
         "settings.tab.advanced": "Advanced",
@@ -60,6 +61,22 @@ enum EnglishStrings {
         "settings.buttons.appleMusic": "Apple Music",
         "settings.buttons.spotify": "Spotify",
         "settings.buttons.both": "Both",
+        "settings.section.sources": "Music Sources",
+        "settings.sources.footnote": "TunePresence follows whichever enabled source is playing. Apple Music and Spotify are read directly, Tidal and other players are detected through the system Now Playing service, and YouTube Music or web players connect through the optional browser extension.",
+        "source.appleMusic": "Apple Music",
+        "source.spotify": "Spotify",
+        "source.tidal": "Tidal",
+        "source.youtubeMusic": "YouTube Music",
+        "source.browser": "Browser",
+        "source.system": "Now Playing",
+        "source.otherApps": "Other apps (System Now Playing)",
+        "settings.sources.extension": "Browser extension",
+        "settings.sources.listening": "Listening on 127.0.0.1:%@",
+        "settings.sources.extensionIdle": "Waiting for a browser to connect",
+        "settings.sources.extensionConnected": "Connected: %@",
+        "settings.sources.extensionError": "Could not open the local port",
+        "settings.sources.extensionFootnote": "Load the extension from the extension/ folder of the GitHub repository in Chrome, Edge, Brave or Arc, then open music.youtube.com, open.spotify.com or listen.tidal.com.",
+        "popover.openIn": "Open in %@",
         "settings.includeAirPlay": "Include AirPlay output in status",
         "settings.includeAirPlay.footnote": "Adds the active AirPlay device (for example a HomePod or Apple TV) to the second line.",
         "settings.customTemplate": "Custom text templates",
@@ -121,6 +138,7 @@ enum EnglishStrings {
         "settings.about.credits": "Inspired by apple-music-discord-rpc by NextFire and Applepie-RPC by Skyline-23. Built with SwiftUI and the Discord IPC protocol.",
         "settings.about.license": "Released under the MIT License.",
         "settings.about.madeWith": "Made for macOS",
+        "settings.about.github": "View on GitHub",
 
         // Welcome
         "welcome.title": "Welcome to TunePresence",

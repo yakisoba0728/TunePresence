@@ -5,6 +5,7 @@ import TunePresenceL10n
 /// Tabs of the settings window.
 enum SettingsTab: String, CaseIterable, Hashable {
     case general
+    case sources
     case presence
     case artwork
     case advanced
@@ -26,6 +27,9 @@ struct SettingsView: View {
             GeneralSettingsTab()
                 .tabItem { Label(l10n.t("settings.tab.general"), systemImage: "gearshape") }
                 .tag(SettingsTab.general)
+            SourcesSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.sources"), systemImage: "hifispeaker.2") }
+                .tag(SettingsTab.sources)
             PresenceSettingsTab()
                 .tabItem { Label(l10n.t("settings.tab.presence"), systemImage: "dot.radiowaves.left.and.right") }
                 .tag(SettingsTab.presence)
@@ -39,7 +43,7 @@ struct SettingsView: View {
                 .tabItem { Label(l10n.t("settings.tab.about"), systemImage: "info.circle") }
                 .tag(SettingsTab.about)
         }
-        .frame(width: 560, height: 540)
+        .frame(width: 600, height: 560)
         .localizedLayoutDirection(l10n)
     }
 }
@@ -303,6 +307,132 @@ private struct GeneralSettingsTab: View {
     }
 }
 
+// MARK: - Sources
+
+private struct SourcesSettingsTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var status: ExtensionBridge.Status = .stopped
+    @State private var info = ExtensionBridge.ConnectionInfo()
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        let l10n = model.l10n
+        SettingsPage {
+            SettingsCard(title: l10n.t("settings.section.sources"), systemImage: "hifispeaker.2", tint: Theme.pink) {
+                sourceToggle(symbol: "music.note", label: l10n.t("source.appleMusic"), isOn: $settings.presence.sourceAppleMusic)
+                CardDivider()
+                sourceToggle(symbol: "waveform", label: l10n.t("source.spotify"), isOn: $settings.presence.sourceSpotify)
+                CardDivider()
+                sourceToggle(symbol: "drop.fill", label: l10n.t("source.tidal"), isOn: $settings.presence.sourceTidal)
+                CardDivider()
+                sourceToggle(symbol: "play.rectangle.fill", label: l10n.t("source.youtubeMusic"), isOn: $settings.presence.sourceYouTubeMusic)
+                CardDivider()
+                sourceToggle(symbol: "speaker.wave.2.fill", label: l10n.t("source.otherApps"), isOn: $settings.presence.sourceOtherApps)
+                CardDivider()
+                SettingsFootnote(text: l10n.t("settings.sources.footnote"))
+            }
+
+            SettingsCard(title: l10n.t("settings.sources.extension"), systemImage: "puzzlepiece.extension.fill", tint: Theme.violet) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(statusColor.opacity(0.18))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: statusIcon)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(statusColor)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(statusTitle(l10n))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(statusDetail(l10n))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                }
+                SettingsFootnote(text: l10n.t("settings.sources.extensionFootnote"))
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                refreshStatus()
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
+        .onAppear { refreshStatus() }
+    }
+
+    private func sourceToggle(symbol: String, label: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.pink)
+                .frame(width: 22)
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+            Spacer()
+            SettingsToggle(isOn: isOn)
+        }
+    }
+
+    private func refreshStatus() {
+        guard let coordinator = model.coordinator else {
+            status = .listening(port: ExtensionBridge.defaultPort)
+            info = ExtensionBridge.ConnectionInfo()
+            return
+        }
+        status = coordinator.extensionStatus
+        info = coordinator.extensionConnectionInfo
+    }
+
+    private var isConnected: Bool {
+        guard let last = info.lastUpdate else { return false }
+        return Date().timeIntervalSince(last) < 12 && info.lastSourceName != nil
+    }
+
+    private var statusColor: Color {
+        switch status {
+        case .failed: return Theme.red
+        case .listening: return isConnected ? Theme.green : Theme.orange
+        case .stopped: return .secondary
+        }
+    }
+
+    private var statusIcon: String {
+        switch status {
+        case .failed: return "exclamationmark"
+        case .listening: return isConnected ? "checkmark" : "dot.radiowaves.left.and.right"
+        case .stopped: return "pause"
+        }
+    }
+
+    private func statusTitle(_ l10n: L10n) -> String {
+        switch status {
+        case .failed: return l10n.t("settings.sources.extensionError")
+        case .listening(let port):
+            return String(format: l10n.t("settings.sources.listening"), String(port))
+        case .stopped:
+            return l10n.t("settings.sources.extensionIdle")
+        }
+    }
+
+    private func statusDetail(_ l10n: L10n) -> String {
+        switch status {
+        case .failed(let message): return message
+        case .listening:
+            if isConnected, let name = info.lastSourceName {
+                return String(format: l10n.t("settings.sources.extensionConnected"), name)
+            }
+            return l10n.t("settings.sources.extensionIdle")
+        case .stopped:
+            return l10n.t("settings.sources.extensionFootnote")
+        }
+    }
+}
+
 // MARK: - Presence
 
 private struct PresenceSettingsTab: View {
@@ -422,7 +552,7 @@ private struct ArtworkSettingsTab: View {
                 CardDivider()
                 VStack(alignment: .leading, spacing: 6) {
                     SettingsRow(label: l10n.t("settings.localArtwork")) {
-                        SettingsToggle(isOn: $settings.presence.uploadLocalArtwork, disabled: !settings.presence.useCatalogArtwork)
+                        SettingsToggle(isOn: $settings.presence.uploadLocalArtwork)
                     }
                     SettingsFootnote(text: l10n.t("settings.localArtwork.footnote"))
                 }
@@ -455,7 +585,7 @@ private struct ArtworkSettingsTab: View {
                     CardDivider()
                     VStack(alignment: .leading, spacing: 6) {
                         SettingsRow(label: l10n.t("settings.imgbbKey")) {
-                            TextField("API key", text: $settings.presence.imgbbAPIKey)
+                            SecureField("API key", text: $settings.presence.imgbbAPIKey)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .frame(width: 220)
@@ -540,6 +670,7 @@ private struct AdvancedSettingsTab: View {
                         Label(l10n.t("settings.copyDiagnostics"), systemImage: "doc.on.doc")
                     }
                     .controlSize(.small)
+                    .disabled(model.isCopyingDiagnostics)
 
                     Spacer()
                 }
@@ -615,6 +746,41 @@ private struct AboutSettingsTab: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
             }
+
+            Link(destination: AppLinks.repository) {
+                HStack(spacing: 11) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(LinearGradient(colors: [Color(red: 0.20, green: 0.22, blue: 0.28), Color(red: 0.10, green: 0.11, blue: 0.15)], startPoint: .top, endPoint: .bottom))
+                        )
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(l10n.t("settings.about.github"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text("github.com/yakisoba0728/TunePresence")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(13)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.62))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.07), lineWidth: 0.5)
+                )
+            }
+            .buttonStyle(.plain)
 
             Text(l10n.t("settings.disclaimer"))
                 .font(.system(size: 11))

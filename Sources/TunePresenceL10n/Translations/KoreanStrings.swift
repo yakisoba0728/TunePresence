@@ -34,6 +34,7 @@ enum KoreanStrings {
 
         // Settings tabs
         "settings.tab.general": "일반",
+        "settings.tab.sources": "소스",
         "settings.tab.presence": "프레즌스",
         "settings.tab.artwork": "앨범 아트",
         "settings.tab.advanced": "고급",
@@ -60,6 +61,22 @@ enum KoreanStrings {
         "settings.buttons.appleMusic": "Apple Music",
         "settings.buttons.spotify": "Spotify",
         "settings.buttons.both": "둘 다",
+        "settings.section.sources": "음악 소스",
+        "settings.sources.footnote": "활성화된 소스 중 재생 중인 것을 자동으로 따라갑니다. Apple Music과 Spotify는 직접 읽고, Tidal과 기타 플레이어는 시스템 '지금 재생' 서비스로 감지하며, YouTube Music과 웹 플레이어는 선택 사항인 브라우저 확장 프로그램으로 연결합니다.",
+        "source.appleMusic": "Apple Music",
+        "source.spotify": "Spotify",
+        "source.tidal": "Tidal",
+        "source.youtubeMusic": "YouTube Music",
+        "source.browser": "브라우저",
+        "source.system": "지금 재생",
+        "source.otherApps": "기타 앱 (시스템 지금 재생)",
+        "settings.sources.extension": "브라우저 확장 프로그램",
+        "settings.sources.listening": "127.0.0.1:%@에서 수신 대기 중",
+        "settings.sources.extensionIdle": "브라우저 연결을 기다리는 중",
+        "settings.sources.extensionConnected": "연결됨: %@",
+        "settings.sources.extensionError": "로컬 포트를 열지 못했습니다",
+        "settings.sources.extensionFootnote": "GitHub 저장소의 extension/ 폴더에 있는 확장 프로그램을 Chrome, Edge, Brave 또는 Arc에 로드한 뒤 music.youtube.com, open.spotify.com, listen.tidal.com을 열면 됩니다.",
+        "popover.openIn": "%@에서 열기",
         "settings.includeAirPlay": "상태에 AirPlay 출력 표시",
         "settings.includeAirPlay.footnote": "활성 AirPlay 기기(예: HomePod, Apple TV)를 두 번째 줄에 추가합니다.",
         "settings.customTemplate": "사용자 텍스트 템플릿",
@@ -121,6 +138,7 @@ enum KoreanStrings {
         "settings.about.credits": "NextFire의 apple-music-discord-rpc와 Skyline-23의 Applepie-RPC에서 영감을 받았습니다. SwiftUI와 Discord IPC 프로토콜로 만들었습니다.",
         "settings.about.license": "MIT 라이선스로 배포됩니다.",
         "settings.about.madeWith": "macOS를 위해 제작",
+        "settings.about.github": "GitHub에서 보기",
 
         // Welcome
         "welcome.title": "TunePresence에 오신 것을 환영합니다",

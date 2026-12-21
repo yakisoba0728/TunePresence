@@ -4,6 +4,28 @@ import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
 
+/// Thread-safe box the source coordinator can read from any thread.
+final class SourcePreferencesBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: SourcePreferences
+
+    init(_ value: SourcePreferences) {
+        self.value = value
+    }
+
+    func get() -> SourcePreferences {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: SourcePreferences) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+}
+
 /// App-level coordinator that owns the settings, the presence controller and UI helpers.
 @MainActor
 @Observable
@@ -15,6 +37,8 @@ final class AppModel {
     let controller: PresenceController
     let artworkStore: ArtworkStore
     let music: any MusicControlling
+    /// Multi-source coordinator (nil when a custom music bridge is injected, e.g. in snapshots).
+    let coordinator: SourceCoordinator?
 
     /// Result of the most recent automation-permission request (nil = not asked yet).
     var musicAccessGranted: Bool?
@@ -22,6 +46,9 @@ final class AppModel {
     var isClearingCache = false
     var cacheClearedAt: Date?
     var diagnosticsCopiedAt: Date?
+    var isCopyingDiagnostics = false
+    /// True while the popover panel (or the standalone window) is on screen.
+    var isPanelVisible = false
 
     /// Invoked by the app delegate to show the standalone "Now Playing" window.
     @ObservationIgnored var onShowMainWindow: (() -> Void)?
@@ -39,7 +66,11 @@ final class AppModel {
         discordRunning: (@MainActor () -> Bool)? = nil
     ) {
         let settings = settings ?? AppSettings()
-        let resolvedMusic: any MusicControlling = music ?? MusicBridge()
+        let preferencesBox = SourcePreferencesBox(SourcePreferences(options: settings.presence))
+        let resolvedCoordinator: SourceCoordinator? = music == nil
+            ? SourceCoordinator(preferencesProvider: { preferencesBox.get() })
+            : nil
+        let resolvedMusic: any MusicControlling = music ?? resolvedCoordinator!
         let resolvedCatalog: any CatalogMatching = catalog ?? ITunesCatalog(storefronts: settings.presence.catalogRegion.storefronts)
         let controller = PresenceController(
             music: resolvedMusic,
@@ -52,15 +83,19 @@ final class AppModel {
         )
         self.settings = settings
         self.music = resolvedMusic
+        self.coordinator = resolvedCoordinator
         self.catalogForCache = resolvedCatalog
         self.controller = controller
         self.artworkStore = ArtworkStore(music: resolvedMusic)
-        if let bridge = resolvedMusic as? MusicBridge {
+        if let resolvedCoordinator {
+            self.accessRequester = { await resolvedCoordinator.appleMusic.requestAutomationAccess() }
+        } else if let bridge = resolvedMusic as? MusicBridge {
             self.accessRequester = { await bridge.requestAutomationAccess() }
         } else {
             self.accessRequester = { false }
         }
         settings.onPresenceChange = { [weak self] options in
+            preferencesBox.set(SourcePreferences(options: options))
             self?.controller.options = options
         }
         // Preload the UI artwork as soon as the controller has resolved it for a track.
@@ -81,9 +116,17 @@ final class AppModel {
     /// Whether the menu bar status item should currently be inserted.
     var isMenuBarIconVisible: Bool {
         switch settings.menuBarMode {
-        case .always: return true
-        case .whilePlaying: return controller.nowPlaying?.state == .playing
-        case .hidden: return false
+        case .always:
+            return true
+        case .whilePlaying:
+            // Keep the icon while paused-with-presence is active, and never yank it away while the
+            // user is looking at the panel (removing the status item would dismiss the popover).
+            let state = controller.nowPlaying?.state
+            if state == .playing { return true }
+            if state == .paused && controller.options.showWhenPaused { return true }
+            return isPanelVisible
+        case .hidden:
+            return false
         }
     }
 
@@ -156,11 +199,17 @@ final class AppModel {
     func clearCaches() async {
         guard !isClearingCache else { return }
         isClearingCache = true
+        cacheClearedAt = nil
         await catalogForCache.clearCache()
         artworkStore.clear()
         controller.invalidateArtworkCache()
-        cacheClearedAt = Date()
+        let stamp = Date()
+        cacheClearedAt = stamp
         isClearingCache = false
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.cacheClearedAt == stamp { self?.cacheClearedAt = nil }
+        }
     }
 
     func quit() {
@@ -171,6 +220,10 @@ final class AppModel {
 
     /// Copies a diagnostic report (state, options, recent log lines) to the pasteboard.
     func copyDiagnostics() async {
+        guard !isCopyingDiagnostics else { return }
+        isCopyingDiagnostics = true
+        defer { isCopyingDiagnostics = false }
+        diagnosticsCopiedAt = nil
         let info = Bundle.main.infoDictionary
         let version = (info?["CFBundleShortVersionString"] as? String) ?? "dev"
         let build = (info?["CFBundleVersion"] as? String) ?? "-"
@@ -180,7 +233,7 @@ final class AppModel {
         lines.append("Connection: \(connectionDescription)")
         lines.append("Discord running: \(controller.isDiscordRunning) | Music running: \(controller.isMusicRunning) | Presence active: \(controller.isPresenceActive)")
         if let np = controller.nowPlaying {
-            lines.append("Now playing: \(np.title) — \(np.artist) [\(np.state.rawValue)]")
+            lines.append("Now playing: \(np.title) — \(np.artist) [\(np.state.rawValue), source: \(np.source.rawValue)/\(np.sourceName ?? "-")]")
         } else {
             lines.append("Now playing: -")
         }
@@ -188,9 +241,17 @@ final class AppModel {
         lines.append("AirPlay output: \(controller.airPlayOutput ?? "-")")
         lines.append("Last error: \(controller.lastError ?? "-")")
         lines.append("Last synced: \(controller.lastSyncedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "-")")
+        if let coordinator {
+            lines.append("Active source: \(coordinator.activeSourceName ?? "-") | MediaRemote available: \(coordinator.isMediaRemoteAvailable)")
+            let status = coordinator.extensionStatus
+            let connection = coordinator.extensionConnectionInfo
+            lines.append("Extension listener: \(status) | last source: \(connection.lastSourceName ?? "-") | last update: \(connection.lastUpdate.map { ISO8601DateFormatter().string(from: $0) } ?? "-")")
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(settings.presence), let json = String(data: data, encoding: .utf8) {
+        var redactedOptions = settings.presence
+        if !redactedOptions.imgbbAPIKey.isEmpty { redactedOptions.imgbbAPIKey = "<redacted>" }
+        if let data = try? encoder.encode(redactedOptions), let json = String(data: data, encoding: .utf8) {
             lines.append("Options: \(json)")
         }
         lines.append("--- log (last 10 minutes) ---")
@@ -199,7 +260,12 @@ final class AppModel {
 
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-        diagnosticsCopiedAt = Date()
+        let stamp = Date()
+        diagnosticsCopiedAt = stamp
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.diagnosticsCopiedAt == stamp { self?.diagnosticsCopiedAt = nil }
+        }
     }
 
     private var connectionDescription: String {

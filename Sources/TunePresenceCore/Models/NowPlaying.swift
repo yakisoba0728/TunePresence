@@ -23,6 +23,16 @@ public struct NowPlaying: Equatable, Sendable, Codable {
     public var year: Int
     /// When the snapshot was taken. Used to interpolate the live playback position.
     public var sampledAt: Date
+    /// Which player this snapshot came from.
+    public var source: MediaSourceKind = .appleMusic
+    /// Optional app name for generic sources (for example "Google Chrome" or "Tidal").
+    public var sourceName: String?
+    /// Optional remote artwork URL provided by the source (Spotify, browser extension, system Now Playing).
+    public var artworkURL: String?
+    /// Optional track/page URL provided by the source (Spotify track URL, browser tab URL, …).
+    public var sourceURL: String?
+    /// Whether transport commands and seeking can control this source.
+    public var isControllable: Bool = true
 
     public init(
         title: String,
@@ -35,7 +45,12 @@ public struct NowPlaying: Equatable, Sendable, Codable {
         trackID: String = "",
         databaseID: Int = 0,
         year: Int = 0,
-        sampledAt: Date = Date()
+        sampledAt: Date = Date(),
+        source: MediaSourceKind = .appleMusic,
+        sourceName: String? = nil,
+        artworkURL: String? = nil,
+        sourceURL: String? = nil,
+        isControllable: Bool = true
     ) {
         self.title = title
         self.artist = artist
@@ -48,6 +63,11 @@ public struct NowPlaying: Equatable, Sendable, Codable {
         self.databaseID = databaseID
         self.year = year
         self.sampledAt = sampledAt
+        self.source = source
+        self.sourceName = sourceName
+        self.artworkURL = artworkURL
+        self.sourceURL = sourceURL
+        self.isControllable = isControllable
     }
 
     /// Interpolated playback position at `date`.
@@ -66,7 +86,7 @@ public struct NowPlaying: Equatable, Sendable, Codable {
 
     /// A stable identity for the currently loaded track (ignores playback position/state).
     public var trackKey: String {
-        if !trackID.isEmpty { return trackID }
-        return "\(title)|\(artist)|\(album)"
+        if !trackID.isEmpty { return "\(source.rawValue):\(trackID)" }
+        return "\(source.rawValue)|\(title)|\(artist)|\(album)"
     }
 }

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "TunePresence Connector",
+  "short_name": "TunePresence",
+  "version": "1.0.0",
+  "description": "Sends the track playing in YouTube Music, Spotify Web or Tidal Web to the TunePresence macOS app.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1:47391/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.youtube.com/*",
+        "https://open.spotify.com/*",
+        "https://listen.tidal.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

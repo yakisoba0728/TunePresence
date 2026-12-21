@@ -58,6 +58,8 @@ struct PopoverView: View {
         .task(id: snapshot?.trackKey) {
             model.artworkStore.load(for: snapshot, remoteURL: controller.artworkURL)
         }
+        .onAppear { model.isPanelVisible = true }
+        .onDisappear { model.isPanelVisible = false }
     }
 
     // MARK: Header
@@ -118,53 +120,76 @@ struct PopoverView: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                 }
-                if let device = controller.airPlayOutput {
-                    HStack(spacing: 4) {
-                        Image(systemName: "airplayaudio")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(String(format: l10n.t("popover.playingOn"), device))
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
+                HStack(spacing: 6) {
+                    chip(icon: np.source.symbolName, text: sourceLabel(np))
+                    if np.source == .appleMusic, let device = controller.airPlayOutput {
+                        chip(icon: "airplayaudio", text: String(format: l10n.t("popover.playingOn"), device))
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(.primary.opacity(0.06)))
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
-                    .padding(.top, 4)
                 }
+                .padding(.top, 5)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 14)
 
+            let controllable = controller.canControlPlayback && np.isControllable
             if controller.options.showProgress && np.duration > 0 {
-                ProgressSection(snapshot: np) { fraction in
+                ProgressSection(snapshot: np, onSeek: controllable ? { fraction in
                     Task { await model.seek(toFraction: fraction) }
-                }
+                } : nil)
                 .padding(.top, 12)
             }
 
-            transportControls(np)
-                .padding(.top, 12)
+            if controllable {
+                transportControls(np)
+                    .padding(.top, 12)
+            }
 
             if let link = controller.trackLink {
-                Link(destination: link) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .heavy))
-                        Text(l10n.t("popover.listen"))
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary.opacity(0.88))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(.primary.opacity(0.07)))
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5))
-                }
-                .buttonStyle(PressButtonStyle())
-                .padding(.top, 13)
+                linkButton(title: l10n.t("popover.listen"), url: link)
+                    .padding(.top, 13)
+            } else if let sourceURL = np.sourceURL.flatMap({ URL(string: $0) }), sourceURL.scheme?.lowercased() == "https" {
+                linkButton(title: String(format: l10n.t("popover.openIn"), sourceLabel(np)), url: sourceURL)
+                    .padding(.top, 13)
             }
         }
+    }
+
+    private func sourceLabel(_ np: NowPlaying) -> String {
+        if let name = np.sourceName, !name.isEmpty { return name }
+        return l10n.t("source.\(np.source.rawValue)")
+    }
+
+    private func chip(icon: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .bold))
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(.primary.opacity(0.06)))
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+    }
+
+    private func linkButton(title: String, url: URL) -> some View {
+        Link(destination: url) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .heavy))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary.opacity(0.88))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(.primary.opacity(0.07)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.09), lineWidth: 0.5))
+        }
+        .buttonStyle(PressButtonStyle())
     }
 
     private func artwork(_ np: NowPlaying) -> some View {

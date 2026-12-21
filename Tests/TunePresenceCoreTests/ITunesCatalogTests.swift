@@ -691,11 +691,11 @@ final class ITunesCatalogTests: XCTestCase {
     }
 
     func testCacheKeyUsesTrackIDOrNormalizedMetadata() {
-        XCTAssertEqual(ITunesCatalog.cacheKey(for: tickingAway(trackID: "ABC-123")), "ABC-123")
-        XCTAssertEqual(ITunesCatalog.cacheKey(for: tickingAway(trackID: "  ABC-123  ")), "ABC-123")
+        XCTAssertEqual(ITunesCatalog.cacheKey(for: tickingAway(trackID: "ABC-123")), "appleMusic:ABC-123")
+        XCTAssertEqual(ITunesCatalog.cacheKey(for: tickingAway(trackID: "  ABC-123  ")), "appleMusic:ABC-123")
         XCTAssertEqual(
             ITunesCatalog.cacheKey(for: tickingAway(trackID: "   ")),
-            "ticking away|valorant music, grabbitz & bbno$|ticking away - single"
+            "appleMusic:ticking away|valorant music, grabbitz & bbno$|ticking away - single"
         )
         let messy = NowPlaying(
             title: "  Ｔｉｃｋｉｎｇ   Away ",
@@ -703,7 +703,7 @@ final class ITunesCatalogTests: XCTestCase {
             album: " Ticking Away - Single ",
             trackID: ""
         )
-        XCTAssertEqual(ITunesCatalog.cacheKey(for: messy), "ticking away|valorant music|ticking away - single")
+        XCTAssertEqual(ITunesCatalog.cacheKey(for: messy), "appleMusic:ticking away|valorant music|ticking away - single")
     }
 
     // MARK: Full lookup flow (mock URLProtocol)
@@ -888,9 +888,9 @@ final class ITunesCatalogTests: XCTestCase {
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFileURL().path))
         let entries = try readCacheFile()
-        XCTAssertEqual(entries["TRACK-1"]?.artwork, first)
+        XCTAssertEqual(entries["appleMusic:TRACK-1"]?.artwork, first)
         XCTAssertEqual(
-            entries["TRACK-1"]?.expiresAt.timeIntervalSinceNow ?? 0,
+            entries["appleMusic:TRACK-1"]?.expiresAt.timeIntervalSinceNow ?? 0,
             ITunesCatalog.positiveCacheTTL,
             accuracy: 10
         )
@@ -914,7 +914,7 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.count, 1)
 
         let entries = try? readCacheFile()
-        XCTAssertNotNil(entries?["ticking away|valorant music, grabbitz & bbno$|ticking away - single"])
+        XCTAssertNotNil(entries?["appleMusic:ticking away|valorant music, grabbitz & bbno$|ticking away - single"])
     }
 
     func testMissIsCachedForOneHour() async throws {
@@ -938,10 +938,10 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.count, 3)
 
         let entries = try readCacheFile()
-        XCTAssertNotNil(entries["MISS-TRACK"])
-        XCTAssertNil(entries["MISS-TRACK"]?.artwork)
+        XCTAssertNotNil(entries["appleMusic:MISS-TRACK"])
+        XCTAssertNil(entries["appleMusic:MISS-TRACK"]?.artwork)
         XCTAssertEqual(
-            entries["MISS-TRACK"]?.expiresAt.timeIntervalSinceNow ?? 0,
+            entries["appleMusic:MISS-TRACK"]?.expiresAt.timeIntervalSinceNow ?? 0,
             ITunesCatalog.negativeCacheTTL,
             accuracy: 10
         )
@@ -968,7 +968,7 @@ final class ITunesCatalogTests: XCTestCase {
     func testExpiredCacheEntryTriggersNewLookup() async throws {
         let stale = ResolvedArtwork(imageURL: "https://example.com/stale-600x600bb.jpg")
         let expired = ITunesCatalog.CacheEntry(artwork: stale, expiresAt: Date().addingTimeInterval(-60))
-        let data = try JSONEncoder().encode(["TRACK-OLD": expired])
+        let data = try JSONEncoder().encode(["appleMusic:TRACK-OLD": expired])
         try data.write(to: cacheFileURL(), options: .atomic)
 
         CatalogStubURLProtocol.install { _ in .json(self.searchJSON([self.jsonResult()])) }
@@ -983,7 +983,7 @@ final class ITunesCatalogTests: XCTestCase {
     func testValidCacheEntryIsServedFromDiskWithoutNetwork() async throws {
         let cached = ResolvedArtwork(imageURL: "https://example.com/cached-600x600bb.jpg", trackViewURL: "https://music.apple.com/us/album/x/1")
         let entry = ITunesCatalog.CacheEntry(artwork: cached, expiresAt: Date().addingTimeInterval(3600))
-        let data = try JSONEncoder().encode(["TRACK-NEW": entry])
+        let data = try JSONEncoder().encode(["appleMusic:TRACK-NEW": entry])
         try data.write(to: cacheFileURL(), options: .atomic)
 
         CatalogStubURLProtocol.install { _ in .json(self.searchJSON([])) }

@@ -44,22 +44,29 @@ public enum ActivityBuilder {
         }
 
         let title = fit(nowPlaying.title, min: 2, max: maxTextLength)
-        var secondLineText = self.secondLine(for: nowPlaying, style: options.secondLine)
-        if options.mentionAirPlayDevice, let device = airPlayDevice?.trimmingCharacters(in: .whitespacesAndNewlines), !device.isEmpty {
-            if let existing = secondLineText {
-                secondLineText = "\(existing) · \(device)"
-            } else {
-                secondLineText = device
-            }
-        }
-        var secondLine = secondLineText.map { fit($0, min: 2, max: maxTextLength) }
+        let device = airPlayDevice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var detailsText = title
+        var stateText: String?
 
         if options.useCustomTemplate {
             let renderedDetails = renderTemplate(options.detailsTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
-            let renderedState = renderTemplate(options.stateTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
-            if !renderedDetails.isEmpty {
-                secondLine = renderedState.isEmpty ? nil : fit(renderedState, min: 2, max: maxTextLength)
+            detailsText = renderedDetails.isEmpty ? title : fit(renderedDetails, min: 2, max: maxTextLength)
+            var renderedState = renderTemplate(options.stateTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
+            // The AirPlay mention still applies to custom templates that don't already use {device}.
+            if options.mentionAirPlayDevice, !options.stateTemplate.contains("{device}"), !device.isEmpty {
+                renderedState = renderedState.isEmpty ? device : "\(renderedState) · \(device)"
             }
+            stateText = renderedState.isEmpty ? nil : fit(renderedState, min: 2, max: maxTextLength)
+        } else {
+            var line = self.secondLine(for: nowPlaying, style: options.secondLine)
+            if options.mentionAirPlayDevice, !device.isEmpty {
+                if let existing = line {
+                    line = "\(existing) · \(device)"
+                } else {
+                    line = device
+                }
+            }
+            stateText = line.map { fit($0, min: 2, max: maxTextLength) }
         }
 
         var activity = DiscordActivity()
@@ -69,12 +76,8 @@ public enum ActivityBuilder {
         case .details: 1
         case .state: 2
         }
-        activity.details = title
-        activity.state = secondLine
-        if options.useCustomTemplate {
-            let renderedDetails = renderTemplate(options.detailsTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
-            activity.details = fit(renderedDetails.isEmpty ? nowPlaying.title : renderedDetails, min: 2, max: maxTextLength)
-        }
+        activity.details = detailsText
+        activity.state = stateText
         activity.detailsURL = validURL(artwork?.trackViewURL, maxLength: maxURLTextLength)
         activity.stateURL = validURL(artwork?.artistViewURL, maxLength: maxURLTextLength)
 
@@ -106,13 +109,19 @@ public enum ActivityBuilder {
             )
         }
 
-        if options.showProgress, nowPlaying.state == .playing, nowPlaying.duration > 0 {
+        if options.showProgress, nowPlaying.state == .playing {
             // Anchor the timestamps to the moment the snapshot was taken so that the
             // progress Discord renders stays accurate regardless of when we send it.
-            let startSeconds = nowPlaying.sampledAt.timeIntervalSince1970 - max(0, nowPlaying.position)
-            let start = Int((startSeconds * 1000).rounded())
-            let end = start + Int((nowPlaying.duration * 1000).rounded())
-            activity.timestamps = DiscordActivity.Timestamps(start: start, end: end)
+            // All arithmetic is clamped: values may come from other apps or the browser extension.
+            let duration = nowPlaying.duration.isFinite ? min(max(nowPlaying.duration, 0), 86_400) : 0
+            let rawPosition = nowPlaying.position.isFinite ? max(0, nowPlaying.position) : 0
+            let position = duration > 0 ? min(rawPosition, duration) : rawPosition
+            let startSeconds = nowPlaying.sampledAt.timeIntervalSince1970 - position
+            if duration > 0, startSeconds.isFinite {
+                let start = safeMilliseconds(startSeconds)
+                let end = min(start + safeMilliseconds(duration), 9_000_000_000_000_000)
+                activity.timestamps = DiscordActivity.Timestamps(start: start, end: end)
+            }
         }
 
         activity.buttons = buttons(for: nowPlaying, artwork: artwork, style: options.buttons)
@@ -120,24 +129,44 @@ public enum ActivityBuilder {
         return activity
     }
 
-    /// Expands `{title}`, `{artist}`, `{album}`, `{albumArtist}`, `{year}` and `{device}` placeholders.
+    /// Expands `{title}`, `{artist}`, `{album}`, `{albumArtist}`, `{year}` and `{device}` placeholders
+    /// in a single pass, so placeholder-looking text inside metadata is never re-expanded.
     public static func renderTemplate(_ template: String, nowPlaying: NowPlaying, airPlayDevice: String? = nil) -> String {
         let albumArtist = nowPlaying.albumArtist.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = albumArtist.isEmpty ? nowPlaying.artist : albumArtist
         let device = airPlayDevice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let replacements: [(String, String)] = [
-            ("{title}", nowPlaying.title),
-            ("{artist}", nowPlaying.artist),
-            ("{albumArtist}", artist),
-            ("{album}", nowPlaying.album),
-            ("{year}", nowPlaying.year > 0 ? String(nowPlaying.year) : ""),
-            ("{device}", device),
+        let values: [String: String] = [
+            "title": nowPlaying.title,
+            "artist": nowPlaying.artist,
+            "albumArtist": artist,
+            "album": nowPlaying.album,
+            "year": nowPlaying.year > 0 ? String(nowPlaying.year) : "",
+            "device": device,
         ]
-        var result = template
-        for (token, value) in replacements {
-            result = result.replacingOccurrences(of: token, with: value)
+        let trimmedTemplate = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let regex = try? NSRegularExpression(pattern: "\\{(title|artist|albumArtist|album|year|device)\\}") else {
+            return trimmedTemplate
         }
+        let ns = trimmedTemplate as NSString
+        let matches = regex.matches(in: trimmedTemplate, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return trimmedTemplate }
+        var result = ""
+        var cursor = 0
+        for match in matches {
+            result += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let token = ns.substring(with: match.range)
+            let key = String(token.dropFirst().dropLast())
+            result += values[key] ?? token
+            cursor = match.range.location + match.range.length
+        }
+        result += ns.substring(from: cursor)
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Converts seconds to milliseconds without ever trapping on huge or non-finite input.
+    static func safeMilliseconds(_ seconds: Double) -> Int {
+        guard seconds.isFinite else { return 0 }
+        return Int(min(max((seconds * 1000).rounded(), -9_000_000_000_000_000), 9_000_000_000_000_000))
     }
 
     public static func secondLine(for nowPlaying: NowPlaying, style: SecondLineStyle) -> String? {

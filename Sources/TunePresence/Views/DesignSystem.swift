@@ -2,6 +2,11 @@ import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
 
+/// External links shown in the app.
+enum AppLinks {
+    static let repository = URL(string: "https://github.com/yakisoba0728/TunePresence")!
+}
+
 /// Shared visual language for TunePresence.
 enum Theme {
     static let coral = Color(red: 1.00, green: 0.24, blue: 0.36)

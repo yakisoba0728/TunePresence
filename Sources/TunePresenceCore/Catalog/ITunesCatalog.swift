@@ -74,7 +74,15 @@ public actor ITunesCatalog {
         let lookupKey = "\(storefronts.joined(separator: ","))|\(key)"
         if let existing = inFlight[lookupKey] {
             // Someone already asked for this track with the same storefronts; share the result.
-            return Self.artwork(from: await existing.task.value)
+            existing.waiters += 1
+            let token = existing.token
+            let outcome = await withTaskCancellationHandler {
+                await existing.task.value
+            } onCancel: {
+                Task { await self.cancelWaiter(lookupKey: lookupKey, token: token) }
+            }
+            releaseWaiter(lookupKey: lookupKey, token: token)
+            return Self.artwork(from: outcome)
         }
 
         let token = UUID()
@@ -84,17 +92,34 @@ public actor ITunesCatalog {
         }
         inFlight[lookupKey] = InFlightLookup(token: token, task: task)
 
-        // If the caller is cancelled while waiting, cancel the lookup as well. A cancelled lookup
-        // is never cached, so a later call simply tries again.
+        // If the caller is cancelled while waiting, the shared lookup is only cancelled when no
+        // other caller is waiting for it. A cancelled lookup is never cached.
         let outcome = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
-            task.cancel()
+            Task { await self.cancelWaiter(lookupKey: lookupKey, token: token) }
         }
-        if inFlight[lookupKey]?.token == token {
+        releaseWaiter(lookupKey: lookupKey, token: token)
+        return Self.artwork(from: outcome)
+    }
+
+    /// Decrements the waiter count for an in-flight lookup and cancels it when nobody is left.
+    private func cancelWaiter(lookupKey: String, token: UUID) {
+        guard let entry = inFlight[lookupKey], entry.token == token else { return }
+        entry.waiters -= 1
+        if entry.waiters <= 0 {
+            entry.task.cancel()
             inFlight[lookupKey] = nil
         }
-        return Self.artwork(from: outcome)
+    }
+
+    /// Drops a finished waiter and forgets the lookup once nobody is waiting anymore.
+    private func releaseWaiter(lookupKey: String, token: UUID) {
+        guard let entry = inFlight[lookupKey], entry.token == token else { return }
+        entry.waiters -= 1
+        if entry.waiters <= 0 {
+            inFlight[lookupKey] = nil
+        }
     }
 
     /// Empties the in-memory cache, deletes the cache file and cancels in-flight lookups.
@@ -122,9 +147,16 @@ public actor ITunesCatalog {
         case cancelled
     }
 
-    private struct InFlightLookup {
+    private final class InFlightLookup {
         let token: UUID
         let task: Task<LookupOutcome, Never>
+        var waiters: Int
+
+        init(token: UUID, task: Task<LookupOutcome, Never>) {
+            self.token = token
+            self.task = task
+            self.waiters = 1
+        }
     }
 
     private static func artwork(from outcome: LookupOutcome) -> ResolvedArtwork? {
@@ -167,13 +199,32 @@ public actor ITunesCatalog {
         var expiresAt: Date
     }
 
-    /// Track persistent ID when available, otherwise the normalized `title|artist|album`.
+    /// Source-prefixed track key: the persistent/track ID when available, otherwise the
+    /// normalized `title|artist|album`. Long keys (for example extension-supplied IDs) are
+    /// shortened with a stable hash so cache entries stay bounded.
     static func cacheKey(for nowPlaying: NowPlaying) -> String {
+        let prefix = nowPlaying.source.rawValue
         let trackID = nowPlaying.trackID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trackID.isEmpty { return trackID }
-        return [nowPlaying.title, nowPlaying.artist, nowPlaying.album]
-            .map(normalize)
-            .joined(separator: "|")
+        let raw: String
+        if !trackID.isEmpty {
+            raw = "\(prefix):\(trackID)"
+        } else {
+            raw = "\(prefix):" + [nowPlaying.title, nowPlaying.artist, nowPlaying.album]
+                .map(normalize)
+                .joined(separator: "|")
+        }
+        guard raw.count > 200 else { return raw }
+        return String(raw.prefix(180)) + "#" + stableHashHex(raw)
+    }
+
+    /// Deterministic FNV-1a 64-bit hash rendered as hex (stable across launches, unlike `hashValue`).
+    static func stableHashHex(_ value: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in value.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return String(hash, radix: 16)
     }
 
     static func cacheFileURL(directory: URL?) -> URL {
@@ -204,12 +255,17 @@ public actor ITunesCatalog {
         let snapshot = cache.filter { $0.value.expiresAt > now }
         cache = snapshot
         do {
+            let directory = cacheFileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(
-                at: cacheFileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
             )
+            // The cache contains listening history: keep it private to the current user.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: cacheFileURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheFileURL.path)
         } catch {
             // The cache is only an optimization; persistence failures must never fail a lookup.
         }

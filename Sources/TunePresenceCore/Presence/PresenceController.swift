@@ -32,6 +32,8 @@ public final class PresenceController {
     public private(set) var isPresenceActive: Bool = false
     /// Whether the process has been started.
     public private(set) var isStarted: Bool = false
+    /// Whether the active source supports transport commands and seeking.
+    public private(set) var canControlPlayback: Bool = true
 
     /// User options. Changes take effect immediately.
     public var options: PresenceOptions {
@@ -76,10 +78,14 @@ public final class PresenceController {
     }
     private enum ArtworkResolution {
         case resolved(ResolvedArtwork, expiresAt: Date?)
-        case unavailable
+        case unavailable(until: Date)
     }
     private var artworkCache: [String: ArtworkResolution] = [:]
     private var artworkTasks: [String: Task<ArtworkOutcome?, Never>] = [:]
+    /// Bumped whenever the artwork cache is invalidated so late results from old tasks are discarded.
+    private var artworkEpoch = 0
+    /// How long a failed artwork lookup is remembered before it is retried.
+    static let negativeArtworkTTL: TimeInterval = 180
 
     private struct SentState {
         var fingerprint: String
@@ -160,7 +166,9 @@ public final class PresenceController {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
-                let interval = min(max(self.options.pollInterval, 0.5), 10.0)
+                let base = min(max(self.options.pollInterval, 0.5), 10.0)
+                // Adaptive polling: full rate while music is playing, slower when idle to save CPU and battery.
+                let interval = self.nowPlaying?.state == .playing ? base : max(base, 2.0)
                 await self.tick()
                 try? await Task.sleep(for: .seconds(interval))
             }
@@ -180,12 +188,15 @@ public final class PresenceController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers.removeAll()
+        resetArtworkCache()
         let client = discord
         let hadPresence = sent != nil
         sent = nil
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             if hadPresence { try? await client.setActivity(nil) }
             await client.disconnect()
+            // If the controller was restarted while we were tearing down, keep the new state.
+            guard let self, !self.isStarted else { return }
             self.connection = .disconnected
             self.isPresenceActive = false
         }
@@ -241,8 +252,7 @@ public final class PresenceController {
             || old.uploadLocalArtwork != options.uploadLocalArtwork
             || old.artworkHost != options.artworkHost
             || old.imgbbAPIKey != options.imgbbAPIKey {
-            artworkCache.removeAll()
-            artworkTasks.removeAll()
+            resetArtworkCache()
         }
         // Presentation changes: re-evaluate immediately so the presence reflects them right away.
         if old.activityKind != options.activityKind
@@ -257,6 +267,11 @@ public final class PresenceController {
             || old.useCustomTemplate != options.useCustomTemplate
             || old.detailsTemplate != options.detailsTemplate
             || old.stateTemplate != options.stateTemplate
+            || old.sourceAppleMusic != options.sourceAppleMusic
+            || old.sourceSpotify != options.sourceSpotify
+            || old.sourceTidal != options.sourceTidal
+            || old.sourceYouTubeMusic != options.sourceYouTubeMusic
+            || old.sourceOtherApps != options.sourceOtherApps
             || old.discordClientID != options.discordClientID {
             scheduleRefresh(delay: .milliseconds(50))
         }
@@ -318,6 +333,8 @@ public final class PresenceController {
         if !musicRunning, airPlayOutput != nil {
             airPlayOutput = nil
         }
+        let controllable = await music.activeSourceSupportsControl()
+        if canControlPlayback != controllable { canControlPlayback = controllable }
         await syncPresence()
     }
 
@@ -338,7 +355,7 @@ public final class PresenceController {
                 artwork: art,
                 options: options,
                 now: now,
-                airPlayDevice: airPlayOutput
+                airPlayDevice: snapshot.source == .appleMusic ? airPlayOutput : nil
             )
         } else {
             if artworkURL != nil { artworkURL = nil }
@@ -378,7 +395,7 @@ public final class PresenceController {
             lastSyncedAt = now
             if lastError != nil { lastError = nil }
             if !connection.isConnected { connection = .connected(currentUser) }
-            logger.info("Presence updated: \(desired.details ?? "-", privacy: .public) — \(desired.state ?? "-", privacy: .public) [artwork: \(desired.assets?.largeImage != nil ? "yes" : "no", privacy: .public), progress: \(desired.timestamps != nil ? "yes" : "no", privacy: .public)]")
+            logger.info("Presence updated: \(desired.details ?? "-", privacy: .private) — \(desired.state ?? "-", privacy: .private) [artwork: \(desired.assets?.largeImage != nil ? "yes" : "no", privacy: .public), progress: \(desired.timestamps != nil ? "yes" : "no", privacy: .public)]")
         } catch {
             await handleSendFailure(error)
         }
@@ -431,7 +448,7 @@ public final class PresenceController {
             currentUser = user
             connectionGeneration += 1
             connection = .connected(user)
-            logger.info("Connected to Discord as \(user?.displayName ?? "unknown", privacy: .public)")
+            logger.info("Connected to Discord as \(user?.displayName ?? "unknown", privacy: .private)")
             return true
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
@@ -470,9 +487,15 @@ public final class PresenceController {
 
     /// Drops cached artwork lookups and re-evaluates the current track (used by "Clear caches").
     public func invalidateArtworkCache() {
-        artworkCache.removeAll()
-        artworkTasks.removeAll()
+        resetArtworkCache()
         scheduleRefresh(delay: .milliseconds(50))
+    }
+
+    private func resetArtworkCache() {
+        artworkEpoch &+= 1
+        for task in artworkTasks.values { task.cancel() }
+        artworkTasks.removeAll()
+        artworkCache.removeAll()
     }
 
     // MARK: Artwork
@@ -480,27 +503,32 @@ public final class PresenceController {
     /// Returns artwork for the snapshot, waiting at most `artworkWaitSeconds` for a fresh lookup.
     private func artwork(for snapshot: NowPlaying) async -> ResolvedArtwork? {
         let key = snapshot.trackKey
+        let now = Date()
         if let cached = artworkCache[key] {
             switch cached {
             case .resolved(let art, let expiresAt):
-                if let expiresAt, expiresAt <= Date() {
+                if let expiresAt, expiresAt <= now {
                     // A temporary upload expired; resolve again.
                     artworkCache[key] = nil
                 } else {
                     return art
                 }
-            case .unavailable:
-                return nil
+            case .unavailable(let until):
+                if until > now { return nil }
+                // Transient failures are only remembered briefly; retry now.
+                artworkCache[key] = nil
             }
         }
 
+        let epoch = artworkEpoch
         let task: Task<ArtworkOutcome?, Never>
         if let existing = artworkTasks[key] {
             task = existing
         } else {
-            task = startArtworkTask(for: snapshot, key: key)
+            task = startArtworkTask(for: snapshot, key: key, epoch: epoch)
         }
         let resolved = await Self.firstValue(of: task, timeoutSeconds: artworkWaitSeconds)
+        guard artworkEpoch == epoch else { return nil }
         if let resolved {
             artworkCache[key] = .resolved(resolved.artwork, expiresAt: resolved.expiresAt)
             return resolved.artwork
@@ -508,7 +536,7 @@ public final class PresenceController {
         return nil
     }
 
-    private func startArtworkTask(for snapshot: NowPlaying, key: String) -> Task<ArtworkOutcome?, Never> {
+    private func startArtworkTask(for snapshot: NowPlaying, key: String, epoch: Int) -> Task<ArtworkOutcome?, Never> {
         let catalog = self.catalog
         let uploader = self.uploader
         let injectedImgBB = self.imgbbUploader
@@ -520,8 +548,8 @@ public final class PresenceController {
             if options.useCatalogArtwork, let match = await catalog.match(for: snapshotCopy) {
                 return ArtworkOutcome(artwork: match, expiresAt: nil)
             }
-            guard options.uploadLocalArtwork else { return nil }
-            guard let data = await music.fetchArtworkData(), !data.isEmpty else { return nil }
+            guard options.uploadLocalArtwork, !Task.isCancelled else { return nil }
+            guard let data = await music.fetchArtworkData(for: snapshotCopy.trackKey), !data.isEmpty, !Task.isCancelled else { return nil }
             let ext = Self.imageFileExtension(for: data)
             let chosen: ArtworkUploading
             if options.artworkHost == .imgbb, !options.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -539,9 +567,13 @@ public final class PresenceController {
         artworkTasks[key] = task
         Task { @MainActor [weak self] in
             let result = await task.value
-            guard let self else { return }
+            guard let self, self.artworkEpoch == epoch else { return }
             if self.artworkTasks[key] == task { self.artworkTasks[key] = nil }
-            self.artworkCache[key] = result.map { ArtworkResolution.resolved($0.artwork, expiresAt: $0.expiresAt) } ?? .unavailable
+            if let result {
+                self.artworkCache[key] = .resolved(result.artwork, expiresAt: result.expiresAt)
+            } else {
+                self.artworkCache[key] = .unavailable(until: Date().addingTimeInterval(Self.negativeArtworkTTL))
+            }
         }
         return task
     }

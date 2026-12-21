@@ -80,6 +80,12 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
     public var useCustomTemplate: Bool = false
     public var detailsTemplate: String = "{title}"
     public var stateTemplate: String = "{artist} • {album}"
+    // Enabled music sources.
+    public var sourceAppleMusic: Bool = true
+    public var sourceSpotify: Bool = true
+    public var sourceTidal: Bool = true
+    public var sourceYouTubeMusic: Bool = true
+    public var sourceOtherApps: Bool = true
     public var pollInterval: TimeInterval = 1.0
     public var discordClientID: String = PresenceOptions.defaultClientID
 
@@ -90,6 +96,7 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
         case useCatalogArtwork, uploadLocalArtwork, catalogRegion, mentionAirPlayDevice
         case largeImageOverride, smallImageURL, artworkHost, imgbbAPIKey
         case useCustomTemplate, detailsTemplate, stateTemplate
+        case sourceAppleMusic, sourceSpotify, sourceTidal, sourceYouTubeMusic, sourceOtherApps
         case pollInterval, discordClientID
     }
 
@@ -114,6 +121,11 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
         self.useCustomTemplate = (try? container.decodeIfPresent(Bool.self, forKey: .useCustomTemplate)) ?? defaults.useCustomTemplate
         self.detailsTemplate = (try? container.decodeIfPresent(String.self, forKey: .detailsTemplate)) ?? defaults.detailsTemplate
         self.stateTemplate = (try? container.decodeIfPresent(String.self, forKey: .stateTemplate)) ?? defaults.stateTemplate
+        self.sourceAppleMusic = (try? container.decodeIfPresent(Bool.self, forKey: .sourceAppleMusic)) ?? defaults.sourceAppleMusic
+        self.sourceSpotify = (try? container.decodeIfPresent(Bool.self, forKey: .sourceSpotify)) ?? defaults.sourceSpotify
+        self.sourceTidal = (try? container.decodeIfPresent(Bool.self, forKey: .sourceTidal)) ?? defaults.sourceTidal
+        self.sourceYouTubeMusic = (try? container.decodeIfPresent(Bool.self, forKey: .sourceYouTubeMusic)) ?? defaults.sourceYouTubeMusic
+        self.sourceOtherApps = (try? container.decodeIfPresent(Bool.self, forKey: .sourceOtherApps)) ?? defaults.sourceOtherApps
         let interval = (try? container.decodeIfPresent(TimeInterval.self, forKey: .pollInterval)) ?? defaults.pollInterval
         self.pollInterval = interval > 0 ? interval : defaults.pollInterval
         let clientID = (try? container.decodeIfPresent(String.self, forKey: .discordClientID)) ?? defaults.discordClientID
