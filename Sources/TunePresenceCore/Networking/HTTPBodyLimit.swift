@@ -1,0 +1,142 @@
+import Foundation
+
+public enum HTTPBodyLimitError: Error, Equatable {
+    /// The response declared or delivered more bytes than the caller allows.
+    case tooLarge
+    /// The response was not HTTP.
+    case notHTTP
+}
+
+/// Fetches HTTP bodies with a hard upper bound, so a misbehaving server or proxy can never make the
+/// app buffer an unbounded response.
+public enum HTTPBodyLimit {
+    /// Upper bound for iTunes Search API responses.
+    public static let catalogJSONBytes = 512 * 1024
+    /// Upper bound for upload-host responses (a URL or a small JSON document).
+    public static let uploadResponseBytes = 8 * 1024
+
+    /// Returns the complete body of `request` and its HTTP response when the body is at most
+    /// `maxBytes` long. Throws `HTTPBodyLimitError.tooLarge` as soon as the declared
+    /// `Content-Length` or the streamed body exceeds the limit.
+    public static func data(
+        for request: URLRequest,
+        session: URLSession,
+        maxBytes: Int
+    ) async throws -> (Data, HTTPURLResponse) {
+        let collector = BoundedCollector(maxBytes: maxBytes)
+        // A dedicated session keeps our delegate private to this one request. It copies the
+        // caller's configuration so injected URLProtocol stubs and timeouts keep working.
+        let configuration = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        let boundedSession = URLSession(configuration: configuration, delegate: collector, delegateQueue: nil)
+        defer { boundedSession.finishTasksAndInvalidate() }
+        return try await withTaskCancellationHandler {
+            try await collector.run(request: request, session: boundedSession)
+        } onCancel: {
+            collector.cancel()
+        }
+    }
+}
+
+/// Collects one response body while enforcing `maxBytes` during download.
+private final class BoundedCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let maxBytes: Int
+    private let lock = NSLock()
+    private var data = Data()
+    private var response: HTTPURLResponse?
+    private var task: URLSessionDataTask?
+    private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
+    private var finished = false
+
+    init(maxBytes: Int) {
+        self.maxBytes = maxBytes
+    }
+
+    func run(request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
+            lock.lock()
+            self.continuation = continuation
+            lock.unlock()
+            let task = session.dataTask(with: request)
+            lock.lock()
+            self.task = task
+            lock.unlock()
+            task.resume()
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
+    }
+
+    // MARK: URLSessionDataDelegate (delivered on the session's serial delegate queue)
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            finish(.failure(HTTPBodyLimitError.notHTTP))
+            completionHandler(.cancel)
+            return
+        }
+        lock.lock()
+        self.response = http
+        lock.unlock()
+        if http.expectedContentLength > Int64(maxBytes) {
+            finish(.failure(HTTPBodyLimitError.tooLarge))
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        let exceeds = data.count > maxBytes - self.data.count
+        if !exceeds { self.data.append(data) }
+        lock.unlock()
+        if exceeds {
+            finish(.failure(HTTPBodyLimitError.tooLarge))
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled {
+                finish(.failure(CancellationError()))
+            } else {
+                finish(.failure(error))
+            }
+            return
+        }
+        lock.lock()
+        let response = self.response
+        let data = self.data
+        lock.unlock()
+        if let response {
+            finish(.success((data, response)))
+        } else {
+            finish(.failure(HTTPBodyLimitError.notHTTP))
+        }
+    }
+
+    private func finish(_ result: Result<(Data, HTTPURLResponse), Error>) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(with: result)
+    }
+}

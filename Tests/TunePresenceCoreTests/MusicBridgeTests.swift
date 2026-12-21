@@ -599,6 +599,54 @@ final class MusicBridgeTests: XCTestCase {
         }
     }
 
+    func testParseAirPlayDevicesList() throws {
+        func entry(_ name: String, _ kind: String, active: Bool, available: Bool) -> NSAppleEventDescriptor {
+            NSAppleEventDescriptor(string: "\(name)\t\(kind)\t\(active ? "1" : "0")\t\(available ? "1" : "0")")
+        }
+        let list = NSAppleEventDescriptor.list()
+        let items = [
+            entry("Yakisoba’s MacBook Pro", "computer", active: true, available: true),
+            entry("Living Room", "Apple TV", active: false, available: true),
+            entry("Living Room", "Apple TV", active: false, available: false),   // duplicate: keep the available one
+            entry("Bedroom", "HomePod", active: true, available: true),
+            entry("Bedroom", "HomePod", active: false, available: true),          // duplicate: keep the active one
+            NSAppleEventDescriptor(string: "malformed-entry"),
+            NSAppleEventDescriptor(string: "   \tApple TV\t0\t1"),             // blank name skipped
+            NSAppleEventDescriptor(int32: 7),
+        ]
+        for (index, item) in items.enumerated() { list.insert(item, at: index + 1) }
+
+        let devices = MusicBridge.parseAirPlayDevices(from: list)
+        XCTAssertEqual(devices.map(\.name), ["Yakisoba’s MacBook Pro", "Living Room", "Bedroom"])
+        XCTAssertTrue(devices[0].isComputer)
+        XCTAssertTrue(devices[0].isActive)
+        XCTAssertEqual(devices[1].kind, "Apple TV")
+        XCTAssertTrue(devices[1].isAvailable)
+        XCTAssertFalse(devices[1].isActive)
+        XCTAssertEqual(devices[2].kind, "HomePod")
+        XCTAssertTrue(devices[2].isActive)
+
+        XCTAssertTrue(MusicBridge.parseAirPlayDevices(from: NSAppleEventDescriptor(string: "nope")).isEmpty)
+        XCTAssertTrue(MusicBridge.parseAirPlayDevices(from: NSAppleEventDescriptor.list()).isEmpty)
+    }
+
+    func testSelectAirPlayDeviceScript() throws {
+        let toDevice = MusicBridge.selectAirPlayDeviceScript(name: "Living Room")
+        XCTAssertTrue(toDevice.contains("set current AirPlay devices to {AirPlay device \"Living Room\"}"))
+        XCTAssertTrue(toDevice.contains("with timeout of 4 seconds"))
+
+        let toMac = MusicBridge.selectAirPlayDeviceScript(name: nil)
+        XCTAssertTrue(toMac.contains("set current AirPlay devices to {}"))
+        XCTAssertTrue(MusicBridge.selectAirPlayDeviceScript(name: "   ").contains("set current AirPlay devices to {}"))
+
+        // Quotes and backslashes in a device name cannot break out of the AppleScript string literal.
+        let tricky = MusicBridge.selectAirPlayDeviceScript(name: "Evil\" & (do shell script \"id\") & \"")
+        XCTAssertTrue(tricky.contains("\\\" & (do shell script \\\"id\\\") & \\\""))
+        XCTAssertFalse(tricky.contains("\"Evil\" &"))
+        let backslash = MusicBridge.selectAirPlayDeviceScript(name: "a\\b")
+        XCTAssertTrue(backslash.contains("a\\\\b"))
+    }
+
     func testSeekScriptFormatsSecondsWithPOSIXDecimalPoint() {
         let script = MusicBridge.seekScript(seconds: 42.5)
         XCTAssertTrue(script.contains("set player position to 42.500"), "unexpected seek script: \(script)")

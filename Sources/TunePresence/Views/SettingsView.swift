@@ -334,6 +334,13 @@ private struct SourcesSettingsTab: View {
 
             SettingsCard(title: l10n.t("settings.sources.extension"), systemImage: "puzzlepiece.extension.fill", tint: Theme.violet) {
                 HStack(spacing: 10) {
+                    Text(l10n.t("settings.sources.listener"))
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    SettingsToggle(isOn: $settings.presence.extensionListenerEnabled)
+                }
+                CardDivider()
+                HStack(spacing: 10) {
                     ZStack {
                         Circle()
                             .fill(statusColor.opacity(0.18))
@@ -393,7 +400,10 @@ private struct SourcesSettingsTab: View {
         return Date().timeIntervalSince(last) < 12 && info.lastSourceName != nil
     }
 
+    private var listenerEnabled: Bool { model.settings.presence.extensionListenerEnabled }
+
     private var statusColor: Color {
+        if !listenerEnabled { return .secondary }
         switch status {
         case .failed: return Theme.red
         case .listening: return isConnected ? Theme.green : Theme.orange
@@ -402,6 +412,7 @@ private struct SourcesSettingsTab: View {
     }
 
     private var statusIcon: String {
+        if !listenerEnabled { return "pause" }
         switch status {
         case .failed: return "exclamationmark"
         case .listening: return isConnected ? "checkmark" : "dot.radiowaves.left.and.right"
@@ -410,6 +421,7 @@ private struct SourcesSettingsTab: View {
     }
 
     private func statusTitle(_ l10n: L10n) -> String {
+        if !listenerEnabled { return l10n.t("settings.sources.listenerOff") }
         switch status {
         case .failed: return l10n.t("settings.sources.extensionError")
         case .listening(let port):
@@ -420,6 +432,7 @@ private struct SourcesSettingsTab: View {
     }
 
     private func statusDetail(_ l10n: L10n) -> String {
+        if !listenerEnabled { return l10n.t("settings.sources.extensionFootnote") }
         switch status {
         case .failed(let message): return message
         case .listening:
@@ -567,6 +580,16 @@ private struct ArtworkSettingsTab: View {
                     .pickerStyle(.menu)
                     .labelsHidden()
                     .frame(width: 200)
+                }
+                CardDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.animatedArtwork")) {
+                        SettingsToggle(
+                            isOn: $settings.presence.animatedArtwork,
+                            disabled: settings.presence.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !settings.presence.useCatalogArtwork
+                        )
+                    }
+                    SettingsFootnote(text: l10n.t("settings.animatedArtwork.footnote"))
                 }
             }
 

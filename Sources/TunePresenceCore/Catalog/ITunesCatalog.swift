@@ -637,8 +637,12 @@ public actor ITunesCatalog {
         for attempt in 1...maxAttempts {
             if Task.isCancelled { return .cancelled }
             do {
-                let (data, response) = try await session.data(for: request)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let (data, http) = try await HTTPBodyLimit.data(
+                    for: request,
+                    session: session,
+                    maxBytes: HTTPBodyLimit.catalogJSONBytes
+                )
+                if !(200...299).contains(http.statusCode) {
                     lastFailure = .httpFailure
                 } else if let decoded = try? decoder.decode(ITunesSearchResponse.self, from: data) {
                     return .success(decoded.results ?? [])
@@ -648,6 +652,9 @@ public actor ITunesCatalog {
                 }
             } catch is CancellationError {
                 return .cancelled
+            } catch HTTPBodyLimitError.tooLarge {
+                // Never buffer an oversized response; treat it like a failed request (not a miss).
+                lastFailure = .httpFailure
             } catch let error as URLError where error.code == .cancelled {
                 return .cancelled
             } catch {

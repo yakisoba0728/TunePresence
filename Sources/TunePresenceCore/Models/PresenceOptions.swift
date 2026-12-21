@@ -80,6 +80,10 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
     public var useCustomTemplate: Bool = false
     public var detailsTemplate: String = "{title}"
     public var stateTemplate: String = "{artist} • {album}"
+    /// Accept now-playing updates from the browser extension (loopback listener on 127.0.0.1:47391).
+    public var extensionListenerEnabled: Bool = true
+    /// Opt-in: use the album's animated cover (GIF via ImgBB) instead of the static artwork.
+    public var animatedArtwork: Bool = false
     // Enabled music sources.
     public var sourceAppleMusic: Bool = true
     public var sourceSpotify: Bool = true
@@ -97,6 +101,7 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
         case largeImageOverride, smallImageURL, artworkHost, imgbbAPIKey
         case useCustomTemplate, detailsTemplate, stateTemplate
         case sourceAppleMusic, sourceSpotify, sourceTidal, sourceYouTubeMusic, sourceOtherApps
+        case extensionListenerEnabled, animatedArtwork
         case pollInterval, discordClientID
     }
 
@@ -126,6 +131,8 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
         self.sourceTidal = (try? container.decodeIfPresent(Bool.self, forKey: .sourceTidal)) ?? defaults.sourceTidal
         self.sourceYouTubeMusic = (try? container.decodeIfPresent(Bool.self, forKey: .sourceYouTubeMusic)) ?? defaults.sourceYouTubeMusic
         self.sourceOtherApps = (try? container.decodeIfPresent(Bool.self, forKey: .sourceOtherApps)) ?? defaults.sourceOtherApps
+        self.extensionListenerEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .extensionListenerEnabled)) ?? defaults.extensionListenerEnabled
+        self.animatedArtwork = (try? container.decodeIfPresent(Bool.self, forKey: .animatedArtwork)) ?? defaults.animatedArtwork
         let interval = (try? container.decodeIfPresent(TimeInterval.self, forKey: .pollInterval)) ?? defaults.pollInterval
         self.pollInterval = interval > 0 ? interval : defaults.pollInterval
         let clientID = (try? container.decodeIfPresent(String.self, forKey: .discordClientID)) ?? defaults.discordClientID

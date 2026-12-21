@@ -33,6 +33,7 @@ Enable any combination in **Settings → Sources**. TunePresence follows whichev
 | **Spotify** desktop app | AppleScript | Yes |
 | **Tidal** desktop app | System Now Playing (MediaRemote) | Yes |
 | **YouTube Music** (music.youtube.com) | Browser extension | Progress only |
+| **AirPlay outputs** (HomePod, Apple TV) | Shown in the panel; pick the output from the AirPlay menu | — |
 | **Spotify Web**, **Tidal Web** | Browser extension | Progress only |
 | Any other player in Now Playing | System Now Playing (MediaRemote) | Yes |
 
@@ -46,6 +47,12 @@ More screenshots — paused state, AirPlay, the welcome window and the About tab
 
 ## Install
 
+**Homebrew**
+
+```sh
+brew install --cask yakisoba0728/tap/tunepresence
+```
+
 **Download** the latest `TunePresence-<version>.zip` from [Releases](https://github.com/yakisoba0728/TunePresence/releases/latest), unzip it, and move `TunePresence.app` to `/Applications`.
 
 > Releases are ad-hoc signed (there is no paid Apple Developer ID yet), so Gatekeeper may block the first launch. Right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/TunePresence.app`. macOS may ask for Automation access again after an update.
@@ -58,7 +65,7 @@ cd TunePresence
 ./scripts/build_app.sh --install --run
 ```
 
-On first launch a welcome window asks for Automation access to Apple Music. That's only needed for the Apple Music source — you can skip it if you use Spotify, Tidal or the browser extension.
+On first launch a welcome window asks for Automation access to Apple Music (only needed for the Apple Music source — skip it if you use Spotify, Tidal or the browser extension) and offers to start TunePresence automatically when you log in. Launch at login can be changed later in **Settings → General**.
 
 ## Browser extension
 
@@ -76,7 +83,7 @@ TunePresence is local-first, but it isn't offline-only. This is everything that 
 
 - **Discord** (local IPC socket) — the current track's title, artist, album, artwork URL and timestamps.
 - **iTunes Search API** — title, artist, album and duration, used to find the official cover and Apple Music links. Not called when catalog artwork matching is off.
-- **Artwork hosts** — only when catalog matching finds nothing *and* "Upload local artwork" is on: the cover is uploaded to `litterbox.catbox.moe` (expires after an hour) or `imgbb.com` (your own API key, stored in app preferences and redacted from diagnostics).
+- **Artwork hosts** — only when catalog matching finds nothing *and* "Upload local artwork" is on: the cover is uploaded to `litterbox.catbox.moe` (expires after an hour) or `imgbb.com` (your own API key, stored in the macOS Keychain and redacted from diagnostics). With *Animated album artwork* enabled, the album's ambient cover video from `music.apple.com` is converted to a GIF and uploaded to `imgbb.com` the same way.
 - **Artwork CDNs** — cover images are downloaded from `mzstatic.com`, `scdn.co` or the URL reported by the browser extension. Only public HTTPS URLs are fetched; loopback, private-network addresses and redirects to them are rejected.
 - **Browser extension** — reads the current track on the three supported sites and sends it only to `127.0.0.1:47391` on this Mac. The local endpoint requires a custom header and a loopback `Host` header, so web pages can't post to it.
 - **Logs** — connection and status events go to the unified log; track titles and artists are logged as private.
@@ -114,9 +121,10 @@ Browser extension ──HTTP─▶ ExtensionBridge ─┘                       
   - `ITunesCatalog` — strict iTunes matching, source-prefixed cache keys, private disk cache
   - `ActivityBuilder` — pure snapshot → Discord activity payload
   - `PresenceController` — adaptive polling, dedupe, seek detection, heartbeat, artwork resolution with expiry and retry
-  - `SafeURL` / `SafeImageDownloader` — public-HTTPS-only validation and redirect-checked image downloads
+  - `AnimatedArtworkResolver` — opt-in animated covers: Apple Music ambient video → GIF (AVFoundation + ImageIO) → ImgBB
+  - `SafeURL` / `SafeImageDownloader` / `HTTPBodyLimit` — public-HTTPS-only validation, redirect-checked downloads and bounded response sizes
 - `TunePresenceL10n` — 21 language tables, kept separate so tests can verify completeness
-- `TunePresence` — the SwiftUI app: menu bar panel, tabbed Settings, standalone Now Playing window, welcome window, diagnostics
+- `TunePresence` — the SwiftUI app: menu bar panel, tabbed Settings, standalone Now Playing window, welcome window, diagnostics, Keychain and launch-at-login helpers
 - `extension/` — Manifest V3 browser extension
 
 </details>

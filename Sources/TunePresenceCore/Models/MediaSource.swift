@@ -58,13 +58,23 @@ public struct SourcePreferences: Equatable, Sendable {
     public var tidal: Bool
     public var youtubeMusic: Bool
     public var otherApps: Bool
+    /// Whether the loopback listener for the browser extension should run.
+    public var browserExtension: Bool
 
-    public init(appleMusic: Bool = true, spotify: Bool = true, tidal: Bool = true, youtubeMusic: Bool = true, otherApps: Bool = true) {
+    public init(
+        appleMusic: Bool = true,
+        spotify: Bool = true,
+        tidal: Bool = true,
+        youtubeMusic: Bool = true,
+        otherApps: Bool = true,
+        browserExtension: Bool = true
+    ) {
         self.appleMusic = appleMusic
         self.spotify = spotify
         self.tidal = tidal
         self.youtubeMusic = youtubeMusic
         self.otherApps = otherApps
+        self.browserExtension = browserExtension
     }
 
     public init(options: PresenceOptions) {
@@ -73,6 +83,7 @@ public struct SourcePreferences: Equatable, Sendable {
         self.tidal = options.sourceTidal
         self.youtubeMusic = options.sourceYouTubeMusic
         self.otherApps = options.sourceOtherApps
+        self.browserExtension = options.extensionListenerEnabled
     }
 
     /// Whether a snapshot from `kind` is allowed by these preferences.

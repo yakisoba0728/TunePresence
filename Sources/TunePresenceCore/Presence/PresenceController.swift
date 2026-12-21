@@ -28,6 +28,8 @@ public final class PresenceController {
     public private(set) var isDiscordRunning: Bool = false
     /// Name of the active AirPlay output device (HomePod, Apple TV, …), when one is in use.
     public private(set) var airPlayOutput: String?
+    /// Every AirPlay output the source reports (including the Mac itself), for the output picker.
+    public private(set) var airPlayDevices: [MusicBridge.AirPlayDevice] = []
     /// True while an activity is currently published on Discord.
     public private(set) var isPresenceActive: Bool = false
     /// Whether the process has been started.
@@ -54,6 +56,7 @@ public final class PresenceController {
     private let catalog: any CatalogMatching
     private let uploader: ArtworkUploading
     private let imgbbUploader: ArtworkUploading?
+    private let animatedArtworkResolver: AnimatedArtworkResolver
     private let socketDirectory: URL?
     private let musicRunningProvider: @MainActor () -> Bool
     private let discordRunningProvider: @MainActor () -> Bool
@@ -110,6 +113,7 @@ public final class PresenceController {
         catalog: (any CatalogMatching)? = nil,
         uploader: ArtworkUploading = LitterboxUploader(),
         imgbbUploader: ArtworkUploading? = nil,
+        animatedArtworkResolver: AnimatedArtworkResolver = AnimatedArtworkResolver(),
         socketDirectory: URL? = nil,
         options: PresenceOptions = PresenceOptions(),
         discordClient: (any DiscordIPCServicing)? = nil,
@@ -123,6 +127,7 @@ public final class PresenceController {
         self.catalog = resolvedCatalog
         self.uploader = uploader
         self.imgbbUploader = imgbbUploader
+        self.animatedArtworkResolver = animatedArtworkResolver
         self.discord = discordClient ?? DiscordIPCClient(clientID: options.discordClientID, socketDirectory: socketDirectory)
         self.musicRunningProvider = musicRunning ?? {
             !NSRunningApplication.runningApplications(withBundleIdentifier: MusicApp.bundleIdentifier).isEmpty
@@ -224,6 +229,12 @@ public final class PresenceController {
         scheduleRefresh(delay: .milliseconds(250))
     }
 
+    /// Switches the AirPlay output to `name` (or back to the Mac when `nil`).
+    public func selectAirPlayDevice(named name: String?) async {
+        _ = await music.selectAirPlayDevice(named: name)
+        scheduleRefresh(delay: .milliseconds(500))
+    }
+
     /// Moves playback to `time` seconds into the current track.
     public func seek(to time: TimeInterval) async {
         await music.seek(to: time)
@@ -251,7 +262,8 @@ public final class PresenceController {
         if old.useCatalogArtwork != options.useCatalogArtwork
             || old.uploadLocalArtwork != options.uploadLocalArtwork
             || old.artworkHost != options.artworkHost
-            || old.imgbbAPIKey != options.imgbbAPIKey {
+            || old.imgbbAPIKey != options.imgbbAPIKey
+            || old.animatedArtwork != options.animatedArtwork {
             resetArtworkCache()
         }
         // Presentation changes: re-evaluate immediately so the presence reflects them right away.
@@ -272,6 +284,7 @@ public final class PresenceController {
             || old.sourceTidal != options.sourceTidal
             || old.sourceYouTubeMusic != options.sourceYouTubeMusic
             || old.sourceOtherApps != options.sourceOtherApps
+            || old.extensionListenerEnabled != options.extensionListenerEnabled
             || old.discordClientID != options.discordClientID {
             scheduleRefresh(delay: .milliseconds(50))
         }
@@ -304,6 +317,8 @@ public final class PresenceController {
                 airPlayOutput = output
                 await refresh()
             }
+            let allDevices = musicRunning ? await music.fetchAirPlayDevices() : []
+            if allDevices != airPlayDevices { airPlayDevices = allDevices }
         }
     }
 
@@ -540,12 +555,29 @@ public final class PresenceController {
         let catalog = self.catalog
         let uploader = self.uploader
         let injectedImgBB = self.imgbbUploader
+        let animatedResolver = self.animatedArtworkResolver
         let music = self.music
         let options = self.options
         let snapshotCopy = snapshot
 
         let task = Task.detached(priority: .utility) { () -> ArtworkOutcome? in
             if options.useCatalogArtwork, let match = await catalog.match(for: snapshotCopy) {
+                // Opt-in animated artwork: replace the static cover with a hosted GIF when the
+                // album has an ambient video and an ImgBB key is configured.
+                if options.animatedArtwork, !Task.isCancelled {
+                    let key = options.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !key.isEmpty, let gif = await animatedResolver.gifURL(for: match, apiKey: key) {
+                        return ArtworkOutcome(
+                            artwork: ResolvedArtwork(
+                                imageURL: gif.absoluteString,
+                                trackViewURL: match.trackViewURL,
+                                artistViewURL: match.artistViewURL,
+                                collectionViewURL: match.collectionViewURL
+                            ),
+                            expiresAt: nil
+                        )
+                    }
+                }
                 return ArtworkOutcome(artwork: match, expiresAt: nil)
             }
             guard options.uploadLocalArtwork, !Task.isCancelled else { return nil }

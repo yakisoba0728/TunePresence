@@ -25,6 +25,8 @@ final class AppSettings {
     }
 
     private let defaults: UserDefaults
+    private static let imgbbAccount = "imgbb-api-key"
+    @ObservationIgnored private let loginItem = LaunchAtLogin()
 
     /// Called whenever the presence-related options change.
     @ObservationIgnored var onPresenceChange: ((PresenceOptions) -> Void)?
@@ -69,12 +71,23 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        var loaded: PresenceOptions
         if let data = defaults.data(forKey: Keys.presence),
            let decoded = try? JSONDecoder().decode(PresenceOptions.self, from: data) {
-            self.presence = decoded
+            loaded = decoded
         } else {
-            self.presence = PresenceOptions()
+            loaded = PresenceOptions()
         }
+        if !loaded.imgbbAPIKey.isEmpty {
+            // Migrate a key that older versions stored inside the UserDefaults JSON blob.
+            Keychain.set(loaded.imgbbAPIKey, account: Self.imgbbAccount)
+            loaded.imgbbAPIKey = ""
+            if let data = try? JSONEncoder().encode(loaded) {
+                defaults.set(data, forKey: Keys.presence)
+            }
+        }
+        loaded.imgbbAPIKey = Keychain.get(account: Self.imgbbAccount) ?? ""
+        self.presence = loaded
 
         let storedLanguage = defaults.string(forKey: Keys.language) ?? ""
         if let language = AppLanguage(rawValue: storedLanguage) {
@@ -90,33 +103,36 @@ final class AppSettings {
 
         self.hasCompletedOnboarding = defaults.bool(forKey: Keys.onboarding)
         self.menuBarMode = MenuBarIconMode(rawValue: defaults.string(forKey: Keys.menuBarMode) ?? "") ?? .always
-        self.launchAtLogin = SMAppService.mainApp.status == .enabled
+        self.launchAtLogin = loginItem.isEnabled
     }
 
     private func persistPresence() {
-        if let data = try? JSONEncoder().encode(presence) {
+        // The ImgBB key lives in the Keychain, never in the preferences JSON.
+        var storable = presence
+        let key = storable.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            Keychain.delete(account: Self.imgbbAccount)
+        } else {
+            Keychain.set(key, account: Self.imgbbAccount)
+        }
+        storable.imgbbAPIKey = ""
+        if let data = try? JSONEncoder().encode(storable) {
             defaults.set(data, forKey: Keys.presence)
         }
     }
 
-    /// Registers or unregisters the main app as a login item.
+    /// Registers or unregisters TunePresence as a login item.
     func setLaunchAtLogin(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            launchAtLoginError = nil
-        } catch {
-            launchAtLoginError = error.localizedDescription
-        }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLoginError = loginItem.setEnabled(enabled)
+        launchAtLogin = loginItem.isEnabled
     }
 
     func refreshLaunchAtLoginStatus() {
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = loginItem.isEnabled
     }
+
+    /// How the login item is implemented ("SMAppService", "LaunchAgent" or "none").
+    var launchAtLoginMechanism: String { loginItem.mechanism }
 
     var l10n: L10n { L10n(language: language) }
 }

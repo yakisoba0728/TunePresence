@@ -130,8 +130,8 @@ struct PopoverView: View {
                 }
                 HStack(spacing: 6) {
                     chip(icon: np.source.symbolName, text: sourceLabel(np))
-                    if np.source == .appleMusic, let device = controller.airPlayOutput {
-                        chip(icon: "airplayaudio", text: String(format: l10n.t("popover.playingOn"), device))
+                    if np.source == .appleMusic, !selectableAirPlayDevices.isEmpty {
+                        airPlayMenu
                     }
                 }
                 .padding(.top, 5)
@@ -160,6 +160,51 @@ struct PopoverView: View {
                     .padding(.top, 13)
             }
         }
+    }
+
+    private var selectableAirPlayDevices: [MusicBridge.AirPlayDevice] {
+        controller.airPlayDevices.filter { $0.isAvailable && !$0.name.isEmpty }
+    }
+
+    /// Output picker: lists the Mac and every available AirPlay device Music reports.
+    private var airPlayMenu: some View {
+        let devices = selectableAirPlayDevices
+        let active = devices.first(where: { $0.isActive })
+        let title: String = {
+            if let active, !active.isComputer {
+                return String(format: l10n.t("popover.playingOn"), active.name)
+            }
+            return "AirPlay"
+        }()
+        return Menu {
+            ForEach(devices, id: \.name) { device in
+                Toggle(isOn: Binding(
+                    get: { device.isActive },
+                    set: { _ in
+                        Task { await model.selectAirPlayDevice(named: device.isComputer ? nil : device.name) }
+                    }
+                )) {
+                    Text(device.name)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(.primary.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("AirPlay")
     }
 
     private func sourceLabel(_ np: NowPlaying) -> String {

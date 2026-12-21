@@ -18,10 +18,13 @@ final class DemoMusic: MusicControlling, @unchecked Sendable {
         self.artworkData = artworkData
     }
 
+    var airPlayDeviceList: [MusicBridge.AirPlayDevice] = []
+
     func fetchNowPlaying() async -> NowPlaying? { snapshot }
     func fetchArtworkData() async -> Data? { artworkData }
     func send(_ command: PlaybackCommand) async {}
     func fetchActiveAirPlayDevices() async -> [String] { airPlayDevices }
+    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] { airPlayDeviceList }
 }
 
 struct DemoCatalog: CatalogMatching {
@@ -270,7 +273,13 @@ enum SnapshotRenderer {
             let settings = AppSettings(defaults: defaults)
             settings.presence.mentionAirPlayDevice = true
             let music = DemoMusic(snapshot: playing, artworkData: cover)
-            music.airPlayDevices = ["Living Room"]
+            music.airPlayDevices = ["Bedroom"]
+            music.airPlayDeviceList = [
+                MusicBridge.AirPlayDevice(name: "Yakisoba’s MacBook Pro", kind: "computer", isActive: false, isAvailable: true),
+                MusicBridge.AirPlayDevice(name: "Living Room", kind: "Apple TV", isActive: false, isAvailable: true),
+                MusicBridge.AirPlayDevice(name: "Bedroom", kind: "HomePod", isActive: true, isAvailable: true),
+                MusicBridge.AirPlayDevice(name: "Office", kind: "HomePod mini", isActive: false, isAvailable: false),
+            ]
             let model = AppModel(
                 settings: settings,
                 music: music,

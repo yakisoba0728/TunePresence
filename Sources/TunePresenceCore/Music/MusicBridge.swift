@@ -165,6 +165,66 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     end timeout
     """
 
+    /// One AirPlay output as reported by Music.app.
+    public struct AirPlayDevice: Equatable, Sendable {
+        public var name: String
+        public var kind: String
+        public var isActive: Bool
+        public var isAvailable: Bool
+
+        public init(name: String, kind: String, isActive: Bool, isAvailable: Bool) {
+            self.name = name
+            self.kind = kind
+            self.isActive = isActive
+            self.isAvailable = isAvailable
+        }
+
+        /// The Mac itself is reported as kind "computer".
+        public var isComputer: Bool { kind.lowercased() == "computer" }
+    }
+
+    /// Lists every AirPlay device Music knows about. Each entry is "name<TAB>kind<TAB>active<TAB>available".
+    static let airPlayDeviceListScript = """
+    with timeout of 3 seconds
+        tell application "Music"
+            set out to {}
+            repeat with d in (every AirPlay device)
+                try
+                    set n to (name of d as text)
+                    set k to (kind of d as text)
+                    set a to "0"
+                    if (active of d as boolean) then set a to "1"
+                    set v to "0"
+                    if (available of d as boolean) then set v to "1"
+                    set end of out to (n & tab & k & tab & a & tab & v)
+                end try
+            end repeat
+            return out
+        end tell
+    end timeout
+    """
+
+    /// AppleScript that switches the AirPlay output. `nil` (or an empty name) routes audio back to
+    /// the Mac itself by clearing the active AirPlay device set.
+    static func selectAirPlayDeviceScript(name: String?) -> String {
+        guard let raw = name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return """
+            with timeout of 4 seconds
+                tell application "Music" to set current AirPlay devices to {}
+            end timeout
+            """
+        }
+        let escaped = raw
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: " ")
+        return """
+        with timeout of 4 seconds
+            tell application "Music" to set current AirPlay devices to {AirPlay device "\(escaped)"}
+        end timeout
+        """
+    }
+
     /// Builds the AppleScript that moves the playback position of the current track.
     ///
     /// `seconds` is clamped (negative and non-finite values become `0`) and formatted with three
@@ -261,6 +321,55 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         }
         if case .value(let names) = outcome { return names }
         return []
+    }
+
+    /// Returns every AirPlay output Music reports (including the Mac itself), or `[]` when Music is
+    /// not running, access is denied, or the query fails.
+    public func fetchAirPlayDevices() async -> [AirPlayDevice] {
+        guard Self.isMusicRunning else { return [] }
+        let outcome = await runScript(Self.airPlayDeviceListScript, timeout: Self.airPlayTimeout) { descriptor in
+            Self.parseAirPlayDevices(from: descriptor)
+        }
+        if case .value(let devices) = outcome { return devices }
+        return []
+    }
+
+    /// Switches the AirPlay output to `name` (or back to the Mac when `name` is `nil`).
+    /// Returns `true` when Music accepted the command.
+    @discardableResult
+    public func selectAirPlayDevice(named name: String?) async -> Bool {
+        guard Self.isMusicRunning else { return false }
+        let outcome = await runScript(Self.selectAirPlayDeviceScript(name: name), timeout: 4) { _ in () }
+        if case .value = outcome { return true }
+        return false
+    }
+
+    /// Parses the "name<TAB>kind<TAB>active<TAB>available" list. Malformed entries are skipped and
+    /// duplicate names are collapsed (preferring the active, then an available entry).
+    static func parseAirPlayDevices(from descriptor: NSAppleEventDescriptor) -> [AirPlayDevice] {
+        guard descriptor.descriptorType == typeAEList else { return [] }
+        var devices: [AirPlayDevice] = []
+        var indexByName: [String: Int] = [:]
+        for index in 1...max(1, descriptor.numberOfItems) where descriptor.numberOfItems > 0 {
+            guard let item = descriptor.atIndex(index) else { continue }
+            guard item.descriptorType == typeUnicodeText || item.descriptorType == typeUTF8Text else { continue }
+            guard let text = item.stringValue else { continue }
+            let parts = text.components(separatedBy: "\t")
+            guard parts.count >= 4 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            let device = AirPlayDevice(name: name, kind: parts[1], isActive: parts[2] == "1", isAvailable: parts[3] == "1")
+            if let existingIndex = indexByName[name] {
+                let existing = devices[existingIndex]
+                if (device.isActive && !existing.isActive) || (device.isActive == existing.isActive && device.isAvailable && !existing.isAvailable) {
+                    devices[existingIndex] = device
+                }
+            } else {
+                indexByName[name] = devices.count
+                devices.append(device)
+            }
+        }
+        return devices
     }
 
     /// Moves the playback position of the current track to `time` seconds. Fire-and-forget: errors

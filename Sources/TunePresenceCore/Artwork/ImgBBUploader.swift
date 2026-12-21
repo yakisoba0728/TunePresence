@@ -35,15 +35,22 @@ public struct ImgBBUploader: ArtworkUploading {
         request.httpBody = Self.multipartBody(boundary: boundary, imageBase64: data.base64EncodedString(), format: format)
 
         let payload: Data
-        let response: URLResponse
+        let http: HTTPURLResponse
         do {
-            (payload, response) = try await session.data(for: request)
+            (payload, http) = try await HTTPBodyLimit.data(
+                for: request,
+                session: session,
+                maxBytes: HTTPBodyLimit.uploadResponseBytes
+            )
         } catch let error as CancellationError {
             throw error
+        } catch HTTPBodyLimitError.tooLarge {
+            throw ArtworkUploadError.invalidResponse
+        } catch HTTPBodyLimitError.notHTTP {
+            throw ArtworkUploadError.invalidResponse
         } catch {
             throw ArtworkUploadError.network(error.localizedDescription)
         }
-        guard let http = response as? HTTPURLResponse else { throw ArtworkUploadError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw ArtworkUploadError.serverError(http.statusCode) }
         return try Self.parseResponse(payload)
     }

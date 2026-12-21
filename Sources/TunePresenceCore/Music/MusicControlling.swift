@@ -25,6 +25,13 @@ public protocol MusicControlling: Sendable {
     /// Names of the AirPlay output devices that are currently active (excluding the Mac itself).
     func fetchActiveAirPlayDevices() async -> [String]
 
+    /// Every AirPlay output known to the source (including the Mac itself), for an output picker.
+    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice]
+
+    /// Switches the AirPlay output to `name`, or back to the Mac when `nil`. Returns success.
+    @discardableResult
+    func selectAirPlayDevice(named name: String?) async -> Bool
+
     /// Moves the playback position of the current track to `time` seconds.
     func seek(to time: TimeInterval) async
 
@@ -40,6 +47,12 @@ public extension MusicControlling {
 
     /// Bridges that cannot query AirPlay return an empty array.
     func fetchActiveAirPlayDevices() async -> [String] { [] }
+
+    /// Bridges without AirPlay output control report no devices and refuse switching.
+    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] { [] }
+
+    @discardableResult
+    func selectAirPlayDevice(named name: String?) async -> Bool { false }
 
     /// Bridges that cannot seek do nothing.
     func seek(to time: TimeInterval) async {}

@@ -82,6 +82,7 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
     private var activeTrackKey: String?
     private var appleMusicPollCounter = 0
     private var spotifyPollCounter = 0
+    private var extensionListenerWanted = true
     private var observers: [NSObjectProtocol] = []
 
     /// How often a paused Apple Music is re-checked (change notifications still refresh instantly).
@@ -90,9 +91,11 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
 
     public init(
         preferencesProvider: @escaping @Sendable () -> SourcePreferences = { SourcePreferences() },
-        extensionPort: UInt16 = ExtensionBridge.defaultPort
+        extensionPort: UInt16 = ExtensionBridge.defaultPort,
+        startExtensionListener: Bool = true
     ) {
         self.preferencesProvider = preferencesProvider
+        self.extensionListenerWanted = startExtensionListener
         self.appleMusic = MusicBridge()
         self.spotify = SpotifyBridge()
         self.mediaRemote = MediaRemoteBridge()
@@ -105,7 +108,9 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
             self.appleMusicNeedsPoll = true
             self.lock.unlock()
         })
-        extensionBridge.start()
+        if startExtensionListener {
+            extensionBridge.start()
+        }
     }
 
     deinit {
@@ -139,9 +144,10 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
 
     public func fetchNowPlaying() async -> NowPlaying? {
         let preferences = preferencesProvider()
+        updateExtensionListener(preferences.browserExtension)
 
-        // Extension (in-memory; effectively free).
-        let extensionSnapshot: NowPlaying? = await extensionBridge.fetchNowPlaying()
+        // Extension (in-memory; effectively free). Ignored entirely while the listener is off.
+        let extensionSnapshot: NowPlaying? = preferences.browserExtension ? await extensionBridge.fetchNowPlaying() : nil
 
         // Apple Music (AppleScript, throttled while paused; change notifications wake it instantly).
         // While throttled, the last real snapshot is reused so paused playback never flickers.
@@ -257,7 +263,30 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         await appleMusic.fetchActiveAirPlayDevices()
     }
 
+    public func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] {
+        await appleMusic.fetchAirPlayDevices()
+    }
+
+    @discardableResult
+    public func selectAirPlayDevice(named name: String?) async -> Bool {
+        await appleMusic.selectAirPlayDevice(named: name)
+    }
+
     // MARK: Internals
+
+    /// Starts or stops the loopback listener when the user turns the browser-extension option on/off.
+    private func updateExtensionListener(_ wanted: Bool) {
+        lock.lock()
+        let changed = extensionListenerWanted != wanted
+        extensionListenerWanted = wanted
+        lock.unlock()
+        guard changed else { return }
+        if wanted {
+            extensionBridge.start()
+        } else {
+            extensionBridge.stop()
+        }
+    }
 
     private func setActive(_ source: (any MusicControlling)?, supportsControl: Bool, trackKey: String?) {
         lock.lock()

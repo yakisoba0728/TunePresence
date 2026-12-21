@@ -68,7 +68,10 @@ final class AppModel {
         let settings = settings ?? AppSettings()
         let preferencesBox = SourcePreferencesBox(SourcePreferences(options: settings.presence))
         let resolvedCoordinator: SourceCoordinator? = music == nil
-            ? SourceCoordinator(preferencesProvider: { preferencesBox.get() })
+            ? SourceCoordinator(
+                preferencesProvider: { preferencesBox.get() },
+                startExtensionListener: settings.presence.extensionListenerEnabled
+            )
             : nil
         let resolvedMusic: any MusicControlling = music ?? resolvedCoordinator!
         let resolvedCatalog: any CatalogMatching = catalog ?? ITunesCatalog(storefronts: settings.presence.catalogRegion.storefronts)
@@ -169,6 +172,11 @@ final class AppModel {
 
     func previousTrack() async {
         await controller.sendPlaybackCommand(.previous)
+    }
+
+    /// Switches the AirPlay output to `name`, or back to the Mac when `nil`.
+    func selectAirPlayDevice(named name: String?) async {
+        await controller.selectAirPlayDevice(named: name)
     }
 
     /// Seeks to `fraction` (0...1) of the current track.

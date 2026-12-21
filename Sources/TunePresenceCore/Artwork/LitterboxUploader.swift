@@ -81,18 +81,25 @@ public struct LitterboxUploader: ArtworkUploading {
         request.httpBody = body
 
         let responseData: Data
-        let response: URLResponse
+        let http: HTTPURLResponse
         do {
-            (responseData, response) = try await session.data(for: request)
+            (responseData, http) = try await HTTPBodyLimit.data(
+                for: request,
+                session: session,
+                maxBytes: HTTPBodyLimit.uploadResponseBytes
+            )
         } catch is CancellationError {
             throw CancellationError()
+        } catch HTTPBodyLimitError.tooLarge {
+            throw ArtworkUploadError.invalidResponse
+        } catch HTTPBodyLimitError.notHTTP {
+            throw ArtworkUploadError.invalidResponse
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
             throw ArtworkUploadError.network(error.localizedDescription)
         }
 
-        guard let http = response as? HTTPURLResponse else { throw ArtworkUploadError.invalidResponse }
         guard (200...299).contains(http.statusCode) else { throw ArtworkUploadError.serverError(http.statusCode) }
 
         guard let text = String(data: responseData, encoding: .utf8),

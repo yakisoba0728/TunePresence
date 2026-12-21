@@ -60,11 +60,22 @@ struct WelcomeView: View {
             permissionCard(l10n)
                 .padding(.horizontal, 30)
 
+            Toggle(isOn: Binding(
+                get: { model.settings.launchAtLogin },
+                set: { model.settings.setLaunchAtLogin($0) }
+            )) {
+                Text(l10n.t("welcome.launchAtLogin"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.86))
+            }
+            .toggleStyle(.checkbox)
+            .padding(.top, 14)
+
             Text(l10n.t("welcome.note"))
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.48))
                 .multilineTextAlignment(.center)
-                .padding(.top, 10)
+                .padding(.top, 8)
 
             Button(action: onFinish) {
                 Text(l10n.t("welcome.start"))
