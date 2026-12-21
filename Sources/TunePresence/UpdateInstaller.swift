@@ -44,11 +44,13 @@ enum UpdateInstaller {
     }
 
     /// Downloads `release`, replaces `targetApp` with the new build and (optionally) launches it.
-    /// The caller should quit the running app afterwards so the new copy takes over.
+    /// When `terminateCurrentInstance` is true (the in-app button), this instance quits once the new
+    /// copy is up. CLI callers pass false and exit themselves after `install` returns.
     static func install(
         release: UpdateRelease,
         targetApp: URL = Bundle.main.bundleURL,
-        relaunch: Bool = true
+        relaunch: Bool = true,
+        terminateCurrentInstance: Bool = false
     ) async throws {
         guard let downloadURL = release.downloadURL else { throw UpdateInstallError.noDownloadURL }
         guard let host = downloadURL.host?.lowercased(),
@@ -75,18 +77,27 @@ enum UpdateInstaller {
         }.value
 
         if relaunch {
-            launchReplacement(at: targetApp)
+            await launchReplacement(at: targetApp)
+            if terminateCurrentInstance {
+                // Give the new process a moment to come up before the old one quits.
+                try? await Task.sleep(for: .seconds(0.8))
+                NSApp.terminate(nil)
+            }
         }
     }
 
-    /// Launches the freshly installed app as a new instance.
-    private static func launchReplacement(at targetApp: URL) {
+    /// Launches the freshly installed app as a new instance and waits (briefly) until LaunchServices
+    /// has handed it off, so callers that exit right afterwards don't cancel the launch.
+    private static func launchReplacement(at targetApp: URL) async {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: targetApp, configuration: configuration) { _, _ in
-            // Give the new process a moment to come up before the old one quits.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                NSApp.terminate(nil)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let gate = OnceResume(continuation)
+            NSWorkspace.shared.openApplication(at: targetApp, configuration: configuration) { _, _ in
+                gate.resume()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                gate.resume()
             }
         }
     }
@@ -139,5 +150,24 @@ enum UpdateInstaller {
             throw error
         }
         try? fileManager.removeItem(at: backup)
+    }
+}
+
+
+/// Resumes a continuation at most once (LaunchServices callback racing the timeout).
+private final class OnceResume: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume() {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume()
     }
 }

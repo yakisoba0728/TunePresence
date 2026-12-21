@@ -311,7 +311,7 @@ final class AppModel {
         guard updateInstallPhase != .installing else { return }
         updateInstallPhase = .installing
         do {
-            try await UpdateInstaller.install(release: release)
+            try await UpdateInstaller.install(release: release, terminateCurrentInstance: true)
             // `UpdateInstaller` relaunches the new copy and terminates this process shortly after.
             updateInstallPhase = .idle
         } catch {
