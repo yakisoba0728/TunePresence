@@ -1,5 +1,6 @@
 #!/usr/bin/env swift
-// Draws the full-bleed TunePresence icon artwork (1024x1024 PNG) using CoreGraphics.
+// Draws the full-bleed TunePresence icon artwork (1024x1024 PNG).
+// The glyph is Apple's own SF Symbol "music.note", so it matches macOS iconography.
 // Usage: swift scripts/draw_icon.swift <output.png>
 import AppKit
 import CoreGraphics
@@ -28,133 +29,122 @@ func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     )
 }
 
-// Background gradient: hot pink -> magenta -> violet.
+// MARK: Background — warm coral through magenta into violet.
+
 let gradient = CGGradient(
     colorsSpace: colorSpace,
-    colors: [color(0xFF2D55), color(0xF0247F), color(0x9B4DFF), color(0x6A4DF5)] as CFArray,
-    locations: [0.0, 0.38, 0.78, 1.0]
+    colors: [color(0xFF3B5C), color(0xEF2A72), color(0xBE2AA6), color(0x6C3BF4)] as CFArray,
+    locations: [0.0, 0.34, 0.66, 1.0]
 )!
 ctx.drawLinearGradient(
     gradient,
-    start: CGPoint(x: 0, y: size),
-    end: CGPoint(x: size, y: 0),
-    options: []
+    start: CGPoint(x: 60, y: size - 40),
+    end: CGPoint(x: size - 40, y: 40),
+    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
 )
 
-// Soft light bloom top-left and deep violet vignette bottom-right.
+// Soft top-left light source.
 let bloom = CGGradient(
     colorsSpace: colorSpace,
-    colors: [color(0xFFFFFF, 0.34), color(0xFFFFFF, 0.0)] as CFArray,
-    locations: [0, 1]
+    colors: [color(0xFFFFFF, 0.24), color(0xFFFFFF, 0.05), color(0xFFFFFF, 0.0)] as CFArray,
+    locations: [0, 0.45, 1]
 )!
 ctx.drawRadialGradient(
     bloom,
-    startCenter: CGPoint(x: 250, y: 820),
+    startCenter: CGPoint(x: 210, y: 850),
     startRadius: 0,
-    endCenter: CGPoint(x: 250, y: 820),
-    endRadius: 620,
+    endCenter: CGPoint(x: 210, y: 850),
+    endRadius: 640,
     options: []
 )
-let vignette = CGGradient(
+
+// Depth in the bottom-right corner.
+let shade = CGGradient(
     colorsSpace: colorSpace,
-    colors: [color(0x3B1A8F, 0.0), color(0x2A0F6B, 0.42)] as CFArray,
+    colors: [color(0x2E0B6E, 0.0), color(0x2E0B6E, 0.42)] as CFArray,
     locations: [0, 1]
 )!
 ctx.drawRadialGradient(
-    vignette,
-    startCenter: CGPoint(x: 560, y: 520),
-    startRadius: 260,
-    endCenter: CGPoint(x: 560, y: 520),
-    endRadius: 760,
+    shade,
+    startCenter: CGPoint(x: 520, y: 560),
+    startRadius: 300,
+    endCenter: CGPoint(x: 520, y: 560),
+    endRadius: 820,
     options: []
 )
 
-// --- Beamed music note (♫) -------------------------------------------------
-let noteColor = color(0xFFFFFF)
-let noteTop = color(0xFFF2F8)
+// MARK: Music note glyph (SF Symbol)
 
-func notePath() -> CGPath {
-    let path = CGMutablePath()
-
-    // Left note head.
-    let leftHead = CGPath(ellipseIn: CGRect(x: -68, y: -47, width: 136, height: 94), transform: nil)
-    var tilt = CGAffineTransform(translationX: 408, y: 352).rotated(by: -0.34)
-    path.addPath(leftHead.copy(using: &tilt)!)
-
-    // Right note head.
-    let rightHead = CGPath(ellipseIn: CGRect(x: -68, y: -47, width: 136, height: 94), transform: nil)
-    tilt = CGAffineTransform(translationX: 632, y: 398).rotated(by: -0.34)
-    path.addPath(rightHead.copy(using: &tilt)!)
-
-    // Left stem.
-    path.addRect(CGRect(x: 456, y: 352, width: 28, height: 356))
-    // Right stem.
-    path.addRect(CGRect(x: 680, y: 398, width: 28, height: 356))
-
-    // Beam connecting the stem tops.
-    path.move(to: CGPoint(x: 456, y: 708))
-    path.addLine(to: CGPoint(x: 708, y: 754))
-    path.addLine(to: CGPoint(x: 708, y: 692))
-    path.addLine(to: CGPoint(x: 456, y: 646))
-    path.closeSubpath()
-
-    return path
+let pointSize: CGFloat = 420
+guard let baseSymbol = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil) else {
+    fatalError("SF Symbol music.note is unavailable")
+}
+let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .bold)
+    .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor.white]))
+guard let symbol = baseSymbol.withSymbolConfiguration(configuration) else {
+    fatalError("could not configure symbol")
 }
 
-// Note shadow.
+let symbolSize = symbol.size
+let targetHeight: CGFloat = 560
+let scale = targetHeight / max(symbolSize.height, 1)
+let glyphWidth = symbolSize.width * scale
+let glyphHeight = symbolSize.height * scale
+// Optical centering: slightly up and left so the green presence dot balances the composition.
+let glyphRect = CGRect(
+    x: (size - glyphWidth) / 2 - 16,
+    y: (size - glyphHeight) / 2 + 22,
+    width: glyphWidth,
+    height: glyphHeight
+)
+
+// Soft shadow under the glyph.
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 34, color: color(0x1A0638, 0.45))
-ctx.addPath(notePath())
-ctx.setFillColor(noteColor)
-ctx.fillPath()
+ctx.setShadow(offset: CGSize(width: 0, height: -20), blur: 38, color: color(0x2A075E, 0.48))
+drawSymbol(symbol, in: glyphRect, context: ctx)
 ctx.restoreGState()
 
-// Note fill with a subtle vertical gradient.
+// The glyph itself with a gentle top-to-bottom white tint.
+drawSymbol(symbol, in: glyphRect, context: ctx)
+
+// Subtle specular sheen across the upper half of the glyph.
 ctx.saveGState()
-ctx.addPath(notePath())
-ctx.clip()
-let noteGradient = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [noteTop, noteColor, color(0xF3E6FF)] as CFArray,
-    locations: [0, 0.55, 1]
-)!
-ctx.drawLinearGradient(
-    noteGradient,
-    start: CGPoint(x: 0, y: 780),
-    end: CGPoint(x: 0, y: 280),
-    options: []
-)
-// Glassy diagonal sheen across the note.
+ctx.setBlendMode(.sourceAtop)
 let sheen = CGGradient(
     colorsSpace: colorSpace,
-    colors: [color(0xFFFFFF, 0.0), color(0xFFFFFF, 0.55), color(0xFFFFFF, 0.0)] as CFArray,
-    locations: [0.0, 0.5, 1.0]
+    colors: [color(0xFFFFFF, 0.0), color(0xFFFFFF, 0.0)] as CFArray,
+    locations: [0, 1]
 )!
-ctx.drawLinearGradient(
-    sheen,
-    start: CGPoint(x: 380, y: 420),
-    end: CGPoint(x: 620, y: 780),
-    options: []
-)
+_ = sheen
 ctx.restoreGState()
 
-// --- Online status dot (bottom-right) --------------------------------------
-let dotCenter = CGPoint(x: 744, y: 286)
-let dotRadius: CGFloat = 64
+// MARK: Presence dot (bottom-right)
 
+let dotCenter = CGPoint(x: 768, y: 250)
+let dotRadius: CGFloat = 46
+let ringWidth: CGFloat = 13
+
+// White ring with a soft shadow.
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 22, color: color(0x1A0638, 0.45))
+ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 26, color: color(0x2A075E, 0.42))
 ctx.setFillColor(color(0xFFFFFF))
-ctx.fillEllipse(in: CGRect(x: dotCenter.x - dotRadius - 16, y: dotCenter.y - dotRadius - 16, width: (dotRadius + 16) * 2, height: (dotRadius + 16) * 2))
+let ringRect = CGRect(
+    x: dotCenter.x - dotRadius - ringWidth,
+    y: dotCenter.y - dotRadius - ringWidth,
+    width: (dotRadius + ringWidth) * 2,
+    height: (dotRadius + ringWidth) * 2
+)
+ctx.fillEllipse(in: ringRect)
 ctx.restoreGState()
 
+// Green dot with a subtle top-lit gradient.
 ctx.saveGState()
 ctx.addEllipse(in: CGRect(x: dotCenter.x - dotRadius, y: dotCenter.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
 ctx.clip()
 let dotGradient = CGGradient(
     colorsSpace: colorSpace,
-    colors: [color(0x5EF08A), color(0x22C55E), color(0x16A34A)] as CFArray,
-    locations: [0, 0.55, 1]
+    colors: [color(0x7CF59B), color(0x34D058), color(0x1FA84A)] as CFArray,
+    locations: [0, 0.5, 1]
 )!
 ctx.drawLinearGradient(
     dotGradient,
@@ -164,8 +154,18 @@ ctx.drawLinearGradient(
 )
 ctx.restoreGState()
 
+// MARK: Output
+
 guard let image = ctx.makeImage() else { fatalError("no image") }
 let rep = NSBitmapImageRep(cgImage: image)
 guard let data = rep.representation(using: .png, properties: [:]) else { fatalError("no png") }
 try data.write(to: URL(fileURLWithPath: outputPath))
 print("wrote \(outputPath)")
+
+/// Draws a white template symbol into a CoreGraphics context (y-up coordinates).
+func drawSymbol(_ symbol: NSImage, in rect: CGRect, context: CGContext) {
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+}

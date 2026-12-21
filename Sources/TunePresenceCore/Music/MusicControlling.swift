@@ -17,6 +17,20 @@ public protocol MusicControlling: Sendable {
 
     /// Sends a transport command to Music.
     func send(_ command: PlaybackCommand) async
+
+    /// Names of the AirPlay output devices that are currently active (excluding the Mac itself).
+    func fetchActiveAirPlayDevices() async -> [String]
+
+    /// Moves the playback position of the current track to `time` seconds.
+    func seek(to time: TimeInterval) async
+}
+
+public extension MusicControlling {
+    /// Bridges that cannot query AirPlay return an empty array.
+    func fetchActiveAirPlayDevices() async -> [String] { [] }
+
+    /// Bridges that cannot seek do nothing.
+    func seek(to time: TimeInterval) async {}
 }
 
 public enum MusicNotification {

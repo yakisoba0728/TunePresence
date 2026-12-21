@@ -25,6 +25,10 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     static let artworkTimeout: TimeInterval = 8
     /// Swift-side deadline for transport commands. The AppleScript itself gives up after 3 seconds.
     static let commandTimeout: TimeInterval = 4
+    /// Swift-side deadline for AirPlay device queries. The AppleScript itself gives up after 3 seconds.
+    static let airPlayTimeout: TimeInterval = 4
+    /// Swift-side deadline for seek commands. The AppleScript itself gives up after 3 seconds.
+    static let seekTimeout: TimeInterval = 4
     /// Swift-side deadline for the automation-access probe. Generous, because the user may need a
     /// moment to answer the macOS Automation permission prompt it triggers.
     static let accessRequestTimeout: TimeInterval = 32
@@ -141,6 +145,52 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     end timeout
     """
 
+    /// Returns the names of AirPlay output devices that are active and are not the Mac itself
+    /// (`kind` is not `"computer"`). Every device property is read inside its own `try`, so a
+    /// device that disappears mid-query cannot fail the whole list. Returns `{}` when nothing is
+    /// active or there are no AirPlay devices.
+    static let airPlayDevicesScript = """
+    with timeout of 3 seconds
+        tell application "Music"
+            set out to {}
+            repeat with d in (every AirPlay device)
+                try
+                    if (active of d as boolean) and ((kind of d as text) is not "computer") then
+                        set end of out to (name of d as text)
+                    end if
+                end try
+            end repeat
+            return out
+        end tell
+    end timeout
+    """
+
+    /// Builds the AppleScript that moves the playback position of the current track.
+    ///
+    /// `seconds` is clamped (negative and non-finite values become `0`) and formatted with three
+    /// decimals using the POSIX locale, so the AppleScript number literal always uses a `.`
+    /// decimal separator regardless of the user's locale.
+    static func seekScript(seconds: TimeInterval) -> String {
+        let formatted = String(
+            format: "%.3f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            arguments: [clampedSeekTime(seconds)]
+        )
+        return """
+        with timeout of 3 seconds
+            tell application "Music" to set player position to \(formatted)
+        end timeout
+        """
+    }
+
+    /// Normalizes a requested seek target: negative (including `-0.0`), NaN and infinite values
+    /// become `0`. `max(0, -0.0)` would keep the negative zero and format as `-0.000`, hence the
+    /// explicit `> 0` check.
+    static func clampedSeekTime(_ seconds: TimeInterval) -> TimeInterval {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        return seconds
+    }
+
     /// Trivial query used only to provoke / verify the Automation permission grant.
     static let accessProbeScript = """
     with timeout of 30 seconds
@@ -196,6 +246,30 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         case .previous: source = Self.previousTrackScript
         }
         _ = await runScript(source, timeout: Self.commandTimeout) { _ in () }
+    }
+
+    /// Returns the names of the AirPlay output devices that are currently active and are not the
+    /// Mac itself (`kind != "computer"`).
+    ///
+    /// Returns `[]` when Music is not running (checked first, so Music is never launched), when no
+    /// AirPlay device is active, when Automation access is denied (`-1743`), when Music is
+    /// unavailable (`-600`), on any AppleScript error, or on timeout.
+    public func fetchActiveAirPlayDevices() async -> [String] {
+        guard Self.isMusicRunning else { return [] }
+        let outcome = await runScript(Self.airPlayDevicesScript, timeout: Self.airPlayTimeout) { descriptor in
+            Self.parseActiveAirPlayDevices(from: descriptor)
+        }
+        if case .value(let names) = outcome { return names }
+        return []
+    }
+
+    /// Moves the playback position of the current track to `time` seconds. Fire-and-forget: errors
+    /// and timeouts are ignored. Does nothing when Music is not running so a stray seek can never
+    /// launch Music. Negative and non-finite values are clamped to 0.
+    public func seek(to time: TimeInterval) async {
+        guard Self.isMusicRunning else { return }
+        let source = Self.seekScript(seconds: time)
+        _ = await runScript(source, timeout: Self.seekTimeout) { _ in () }
     }
 
     /// Runs a trivial AppleScript against Music to trigger (or verify) the macOS Automation
@@ -313,6 +387,30 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         return data
     }
 
+    /// Parses the AirPlay device query result into the list of active device names.
+    ///
+    /// The AppleScript already filters to active, non-`computer` devices and coerces every name to
+    /// text, so the expected shape is a list of strings. Everything else is handled defensively:
+    /// non-list descriptors (a bare string, `missing value`, an integer…) and empty lists yield
+    /// `[]`; non-string items (numbers, nested lists, `missing value`), blank names and duplicates
+    /// are skipped while the original order is preserved.
+    static func parseActiveAirPlayDevices(from descriptor: NSAppleEventDescriptor) -> [String] {
+        guard descriptor.descriptorType == typeAEList else { return [] }
+        let count = descriptor.numberOfItems
+        guard count > 0 else { return [] }
+
+        var names: [String] = []
+        for index in 1...count {
+            guard let item = descriptor.atIndex(index) else { continue }
+            // Only genuine text descriptors count as names; numbers, nested lists and
+            // `missing value` (typeNull) are malformed entries and are skipped.
+            guard item.descriptorType == typeUnicodeText || item.descriptorType == typeUTF8Text else { continue }
+            guard let name = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
     // MARK: - Descriptor field readers
 
     private static func string(at index: Int, in list: NSAppleEventDescriptor) -> String {
@@ -425,12 +523,14 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         let token = generation
         isExecuting = true
 
-        workerQueue.async { [weak self] in
+        // The worker deliberately captures `self` strongly. It keeps the bridge alive until the
+        // script returns, so a late result is always routed through `finish`, which drops it when
+        // this execution has already timed out (token/generation check). Capturing weakly and
+        // resuming the continuation here when `self` was gone would resume a continuation that the
+        // timeout timer had already resumed — a fatal "resumed more than once" crash whenever a
+        // bridge was released while an abandoned script was still running.
+        workerQueue.async {
             let outcome = Self.execute(source: source, parse: parse)
-            guard let self else {
-                continuation.resume(returning: .timedOut)
-                return
-            }
             self.stateQueue.async {
                 self.finish(token: token, outcome: outcome, continuation: continuation)
             }

@@ -180,4 +180,136 @@ final class ActivityBuilderTests: XCTestCase {
         let activity = ActivityBuilder.activity(for: makeTrack(album: ""), artwork: artwork, options: PresenceOptions())
         XCTAssertEqual(activity?.assets?.largeText, "Ticking Away")
     }
+
+    func testLargeImageOverrideReplacesArtwork() {
+        var options = PresenceOptions()
+        options.largeImageOverride = "https://cdn.example.com/cover.png"
+        let activity = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(activity?.assets?.largeImage, "https://cdn.example.com/cover.png")
+        XCTAssertEqual(activity?.assets?.largeText, "Ticking Away - Single")
+
+        // A non-URL token is treated as a Discord application asset key.
+        options.largeImageOverride = "my_cover_asset"
+        let assetKey = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(assetKey?.assets?.largeImage, "my_cover_asset")
+
+        // Invalid override values are ignored and the artwork is used instead.
+        options.largeImageOverride = "http://insecure.example.com/x.png"
+        let invalid = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(invalid?.assets?.largeImage, artwork.imageURL)
+
+        options.largeImageOverride = "   "
+        let blank = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(blank?.assets?.largeImage, artwork.imageURL)
+    }
+
+    func testOverrideWorksWithoutCatalogArtwork() {
+        var options = PresenceOptions()
+        options.largeImageOverride = "my_cover_asset"
+        let activity = ActivityBuilder.activity(for: makeTrack(), artwork: nil, options: options)
+        XCTAssertEqual(activity?.assets?.largeImage, "my_cover_asset")
+    }
+
+    func testSmallImageURLIsAdded() {
+        var options = PresenceOptions()
+        options.smallImageURL = "https://cdn.example.com/badge.png"
+        let activity = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(activity?.assets?.smallImage, "https://cdn.example.com/badge.png")
+        XCTAssertEqual(activity?.assets?.largeImage, artwork.imageURL)
+
+        // Only https URLs are accepted for the small badge.
+        options.smallImageURL = "http://cdn.example.com/badge.png"
+        let rejected = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertNil(rejected?.assets?.smallImage)
+
+        // A small badge alone still produces assets even when there is no large image.
+        options.smallImageURL = "https://cdn.example.com/badge.png"
+        options.largeImageOverride = "my_cover_asset"
+        let both = ActivityBuilder.activity(for: makeTrack(), artwork: nil, options: options)
+        XCTAssertEqual(both?.assets?.smallImage, "https://cdn.example.com/badge.png")
+        XCTAssertEqual(both?.assets?.largeImage, "my_cover_asset")
+    }
+
+    func testCustomTextTemplates() {
+        var options = PresenceOptions()
+        options.useCustomTemplate = true
+        options.detailsTemplate = "{title} ({year})"
+        options.stateTemplate = "{artist} — {album} · {device}"
+        var track = makeTrack()
+        track.year = 2024
+        let activity = ActivityBuilder.activity(for: track, artwork: artwork, options: options, airPlayDevice: "HomePod")
+        XCTAssertEqual(activity?.details, "Ticking Away (2024)")
+        XCTAssertEqual(activity?.state, "VALORANT Music, Grabbitz & bbno$ — Ticking Away - Single · HomePod")
+
+        // Without a device the placeholder collapses and the line is trimmed.
+        let noDevice = ActivityBuilder.activity(for: track, artwork: artwork, options: options)
+        XCTAssertEqual(noDevice?.state, "VALORANT Music, Grabbitz & bbno$ — Ticking Away - Single ·")
+
+        // {albumArtist} falls back to the artist when no album artist is set.
+        options.detailsTemplate = "{albumArtist}"
+        options.stateTemplate = "{album}"
+        let fallback = ActivityBuilder.activity(for: track, artwork: artwork, options: options)
+        XCTAssertEqual(fallback?.details, "VALORANT Music, Grabbitz & bbno$")
+        XCTAssertEqual(fallback?.state, "Ticking Away - Single")
+
+        // An empty second-line template hides the state line.
+        options.stateTemplate = ""
+        let noState = ActivityBuilder.activity(for: track, artwork: artwork, options: options)
+        XCTAssertNil(noState?.state)
+
+        // An empty status template falls back to the track title.
+        options.detailsTemplate = "  "
+        options.stateTemplate = "{artist}"
+        let fallbackTitle = ActivityBuilder.activity(for: track, artwork: artwork, options: options)
+        XCTAssertEqual(fallbackTitle?.details, "Ticking Away")
+    }
+
+    func testTemplatesAreIgnoredWhenDisabled() {
+        var options = PresenceOptions()
+        options.useCustomTemplate = false
+        options.detailsTemplate = "IGNORED"
+        options.stateTemplate = "IGNORED TOO"
+        let activity = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options)
+        XCTAssertEqual(activity?.details, "Ticking Away")
+        XCTAssertEqual(activity?.state, "VALORANT Music, Grabbitz & bbno$ • Ticking Away - Single")
+    }
+
+    func testRenderTemplateHelper() {
+        var track = makeTrack()
+        track.albumArtist = "Album Artist"
+        track.year = 2020
+        let rendered = ActivityBuilder.renderTemplate(
+            "{albumArtist}|{artist}|{album}|{title}|{year}|{device}",
+            nowPlaying: track,
+            airPlayDevice: "Apple TV"
+        )
+        XCTAssertEqual(rendered, "Album Artist|VALORANT Music, Grabbitz & bbno$|Ticking Away - Single|Ticking Away|2020|Apple TV")
+    }
+
+    func testAirPlayDeviceIsAppendedWhenEnabled() {
+        var options = PresenceOptions()
+        options.mentionAirPlayDevice = true
+        let withDevice = ActivityBuilder.activity(
+            for: makeTrack(),
+            artwork: artwork,
+            options: options,
+            airPlayDevice: "Living Room"
+        )
+        XCTAssertEqual(withDevice?.state, "VALORANT Music, Grabbitz & bbno$ • Ticking Away - Single · Living Room")
+
+        // Disabled: the device is ignored.
+        options.mentionAirPlayDevice = false
+        let hidden = ActivityBuilder.activity(for: makeTrack(), artwork: artwork, options: options, airPlayDevice: "Living Room")
+        XCTAssertEqual(hidden?.state, "VALORANT Music, Grabbitz & bbno$ • Ticking Away - Single")
+
+        // Long combined lines are still capped at 128 characters.
+        options.mentionAirPlayDevice = true
+        let long = ActivityBuilder.activity(
+            for: makeTrack(artist: String(repeating: "A", count: 120)),
+            artwork: artwork,
+            options: options,
+            airPlayDevice: "Living Room"
+        )
+        XCTAssertEqual(long?.state?.count, 128)
+    }
 }

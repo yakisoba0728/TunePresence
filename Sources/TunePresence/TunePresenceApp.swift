@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
 
 @main
 struct TunePresenceApp: App {
@@ -8,7 +9,7 @@ struct TunePresenceApp: App {
     @State private var model = AppModel.shared
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: Binding(get: { model.isMenuBarIconVisible }, set: { _ in })) {
             PopoverView()
                 .environment(model)
         } label: {
@@ -24,13 +25,13 @@ struct TunePresenceApp: App {
     }
 }
 
-/// Menu bar icon. Shows a filled note while music is playing.
+/// Menu bar icon. Filled while music is playing.
 private struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let playing = model.controller.nowPlaying?.state == .playing
-        Image(systemName: playing ? "music.note" : "music.note")
+        Image(systemName: "music.note")
             .symbolVariant(playing ? .fill : .none)
             .accessibilityLabel("TunePresence")
     }
@@ -38,13 +39,25 @@ private struct MenuBarLabel: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var welcomeController: WelcomeWindowController?
+    private var mainWindowController: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
         if SnapshotRenderer.runIfRequested() { return }
         #endif
         let model = AppModel.shared
+        model.onShowMainWindow = { [weak self] in self?.showMainWindow() }
+        model.settings.onMenuBarModeChange = { [weak self] mode in self?.applyMenuBarMode(mode, initial: false) }
+
+        applyMenuBarMode(model.settings.menuBarMode, initial: true)
         model.start()
+
+        #if DEBUG
+        if CommandLine.arguments.contains("--show-window") {
+            showMainWindow()
+        }
+        #endif
+
         if !model.settings.hasCompletedOnboarding {
             presentWelcome(model)
         }
@@ -54,10 +67,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Reopening the app (Dock icon click, Spotlight, Finder) shows the now-playing window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            showMainWindow()
+        }
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.shared.controller.stop()
         }
+    }
+
+    /// Shows or hides the Dock icon depending on the menu bar icon mode.
+    @MainActor
+    private func applyMenuBarMode(_ mode: MenuBarIconMode, initial: Bool) {
+        if mode == .hidden {
+            NSApp.setActivationPolicy(.regular)
+            if !initial {
+                showMainWindow()
+            }
+        } else {
+            mainWindowController?.close()
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    @MainActor
+    private func showMainWindow() {
+        let model = AppModel.shared
+        if mainWindowController == nil {
+            mainWindowController = MainWindowController(model: model)
+        }
+        mainWindowController?.present()
     }
 
     @MainActor

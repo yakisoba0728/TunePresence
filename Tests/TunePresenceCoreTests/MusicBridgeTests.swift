@@ -453,6 +453,30 @@ final class MusicBridgeTests: XCTestCase {
         XCTAssertEqual(thirdText, "third")
     }
 
+    func testAbandonedWorkerFinishingAfterBridgeIsReleasedDoesNotCrash() async {
+        // Regression: the worker used to capture the bridge weakly and resume the continuation
+        // with `.timedOut` when `self` was already gone — even though the timeout timer had
+        // already resumed it, which is a fatal "resumed more than once" trap. Releasing the
+        // bridge while an abandoned script is still running must be harmless.
+        var bridge: MusicBridge? = MusicBridge()
+        let outcome = await bridge!.runScriptReturningString("delay 0.4\nreturn \"late\"", timeout: 0.1)
+        guard case .timedOut = outcome else {
+            return XCTFail("Expected .timedOut, got \(outcome)")
+        }
+        bridge = nil
+
+        // Let the abandoned worker finish and deliver its stale result to the gate.
+        try? await Task.sleep(nanoseconds: 800_000_000)
+
+        // The bridge must still be usable afterwards (and the process must still be alive).
+        let fresh = MusicBridge()
+        let recovered = await fresh.runScriptReturningString("return \"ok\"", timeout: 3)
+        guard case .value(let text) = recovered else {
+            return XCTFail("Expected .value, got \(recovered)")
+        }
+        XCTAssertEqual(text, "ok")
+    }
+
     func testConcurrentCallersAreSerializedAndAllComplete() async {
         let bridge = MusicBridge()
 
@@ -488,6 +512,134 @@ final class MusicBridgeTests: XCTestCase {
             return XCTFail("Expected .value, got \(outcome)")
         }
         XCTAssertEqual(text, "recovered")
+    }
+
+    // MARK: - AirPlay device parsing
+
+    func testParseActiveAirPlayDevicesReturnsNamesInOrder() {
+        let list = makeList([
+            .init(string: "Living Room Apple TV"),
+            .init(string: "HomePod mini — 거실"),
+            .init(string: "Bedroom Apple TV 4K"),
+        ])
+
+        XCTAssertEqual(
+            MusicBridge.parseActiveAirPlayDevices(from: list),
+            ["Living Room Apple TV", "HomePod mini — 거실", "Bedroom Apple TV 4K"]
+        )
+    }
+
+    func testParseActiveAirPlayDevicesHandlesEmptyList() {
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: NSAppleEventDescriptor.list()), [])
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: makeList([])), [])
+    }
+
+    func testParseActiveAirPlayDevicesRejectsNonListDescriptors() {
+        // A bare string, `missing value`, an integer and a boolean are not device lists.
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: NSAppleEventDescriptor(string: "HomePod")), [])
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: NSAppleEventDescriptor.null()), [])
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: NSAppleEventDescriptor(int32: 1)), [])
+        XCTAssertEqual(MusicBridge.parseActiveAirPlayDevices(from: NSAppleEventDescriptor(boolean: true)), [])
+    }
+
+    func testParseActiveAirPlayDevicesSkipsMalformedAndBlankItems() {
+        let list = makeList([
+            .init(string: "HomePod"),
+            .init(int32: 42),                         // number, not text
+            NSAppleEventDescriptor.null(),            // `missing value`
+            makeList([.init(string: "Nested")]),      // nested list
+            .init(string: ""),                        // empty
+            .init(string: "   \n\t "),                // whitespace only
+            .init(string: "  Office Apple TV  "),     // padded: trimmed
+            .init(string: "HomePod"),                 // duplicate: dropped
+            .init(boolean: true),                     // boolean, not text
+            .init(string: "Bedroom Apple TV"),
+        ])
+
+        XCTAssertEqual(
+            MusicBridge.parseActiveAirPlayDevices(from: list),
+            ["HomePod", "Office Apple TV", "Bedroom Apple TV"]
+        )
+    }
+
+    // MARK: - AirPlay / seek script inspection (never executed against Music in tests)
+
+    func testAirPlayDevicesScriptFiltersActiveNonComputerDevices() {
+        let script = MusicBridge.airPlayDevicesScript
+        for fragment in [
+            "with timeout of 3 seconds",
+            "tell application \"Music\"",
+            "every AirPlay device",
+            "active of d as boolean",
+            "kind of d as text",
+            "\"computer\"",
+            "name of d as text",
+            "return out",
+        ] {
+            XCTAssertTrue(script.contains(fragment), "AirPlay script should contain \(fragment)")
+        }
+        // Only reads device properties; must never switch outputs or touch playback.
+        for forbidden in ["set current AirPlay", "set airplay", "player position", "playpause", "next track"] {
+            XCTAssertFalse(script.lowercased().contains(forbidden.lowercased()), "AirPlay script must not contain \(forbidden)")
+        }
+    }
+
+    func testSeekScriptFormatsSecondsWithPOSIXDecimalPoint() {
+        let script = MusicBridge.seekScript(seconds: 42.5)
+        XCTAssertTrue(script.contains("set player position to 42.500"), "unexpected seek script: \(script)")
+        XCTAssertTrue(script.contains("tell application \"Music\""))
+        XCTAssertTrue(script.contains("with timeout of 3 seconds"))
+        XCTAssertTrue(script.contains("end timeout"))
+        XCTAssertFalse(script.contains("42,500"), "decimal separator must not depend on locale")
+
+        XCTAssertTrue(MusicBridge.seekScript(seconds: 0).contains("set player position to 0.000"))
+        XCTAssertTrue(MusicBridge.seekScript(seconds: 0.0015).contains("set player position to 0.002"))
+        XCTAssertTrue(MusicBridge.seekScript(seconds: 123.4567).contains("set player position to 123.457"))
+        XCTAssertTrue(MusicBridge.seekScript(seconds: 3600.125).contains("set player position to 3600.125"))
+    }
+
+    func testSeekScriptClampsNegativeZeroAndNonFiniteValues() {
+        for bad in [-5.0, -0.001, -0.0, Double.nan, Double.infinity, -Double.infinity] {
+            let script = MusicBridge.seekScript(seconds: bad)
+            XCTAssertTrue(script.contains("set player position to 0.000"), "\(bad) should clamp to 0.000, got: \(script)")
+            XCTAssertFalse(script.contains("-0.000"), "\(bad) must not produce negative zero")
+            XCTAssertFalse(script.lowercased().contains("nan"), "\(bad) must not leak NaN into the script")
+            XCTAssertFalse(script.lowercased().contains("inf"), "\(bad) must not leak infinity into the script")
+        }
+
+        XCTAssertEqual(MusicBridge.clampedSeekTime(-5), 0)
+        XCTAssertEqual(MusicBridge.clampedSeekTime(.nan), 0)
+        XCTAssertEqual(MusicBridge.clampedSeekTime(.infinity), 0)
+        XCTAssertEqual(MusicBridge.clampedSeekTime(-.infinity), 0)
+        XCTAssertEqual(MusicBridge.clampedSeekTime(42.5), 42.5)
+        XCTAssertEqual(MusicBridge.clampedSeekTime(0), 0)
+    }
+
+    func testSeekTimeoutIsBounded() {
+        // Swift-side deadline sits just above the AppleScript's own 3 second timeout.
+        XCTAssertGreaterThan(MusicBridge.seekTimeout, 3)
+        XCTAssertLessThanOrEqual(MusicBridge.seekTimeout, 5)
+        XCTAssertGreaterThan(MusicBridge.airPlayTimeout, 3)
+        XCTAssertLessThanOrEqual(MusicBridge.airPlayTimeout, 5)
+    }
+
+    // MARK: - Live AirPlay query (read-only, never switches devices)
+
+    func testLiveActiveAirPlayDevices() async {
+        guard MusicBridge.isMusicRunning else {
+            print("[MusicBridgeTests] Music is not running — skipping live AirPlay query.")
+            return
+        }
+
+        let bridge = MusicBridge()
+        let started = Date()
+        let devices = await bridge.fetchActiveAirPlayDevices()
+        let elapsed = Date().timeIntervalSince(started)
+
+        print("[MusicBridgeTests] live active AirPlay devices: count=\(devices.count) | names=\(devices) | elapsed=\(String(format: "%.3f", elapsed))s")
+        XCTAssertTrue(devices.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "device names must be non-empty")
+        XCTAssertFalse(devices.contains("Mac"), "the Mac itself must not be reported as an AirPlay device")
+        XCTAssertLessThan(elapsed, 5.0, "fetchActiveAirPlayDevices must respect its timeout")
     }
 
     // MARK: - Live smoke test (read-only, never sends transport commands)

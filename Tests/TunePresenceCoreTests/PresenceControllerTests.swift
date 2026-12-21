@@ -6,10 +6,14 @@ import XCTest
 private final class FakeMusic: MusicControlling, @unchecked Sendable {
     var snapshot: NowPlaying?
     var artworkData: Data?
+    var airPlayDevices: [String] = []
     private(set) var commands: [PlaybackCommand] = []
     private(set) var artworkFetchCount = 0
+    private(set) var seekPositions: [TimeInterval] = []
 
     func fetchNowPlaying() async -> NowPlaying? { snapshot }
+    func fetchActiveAirPlayDevices() async -> [String] { airPlayDevices }
+    func seek(to time: TimeInterval) async { seekPositions.append(time) }
     func fetchArtworkData() async -> Data? {
         artworkFetchCount += 1
         return artworkData
@@ -103,7 +107,7 @@ final class PresenceControllerTests: XCTestCase {
         var discord = true
     }
 
-    private func makeHarness(options: PresenceOptions = PresenceOptions()) -> Harness {
+    private func makeHarness(options: PresenceOptions = PresenceOptions(), imgbbUploader: FakeUploader? = nil) -> Harness {
         let music = FakeMusic()
         let catalog = FakeCatalog(result: catalogArtwork)
         let uploader = FakeUploader()
@@ -113,6 +117,7 @@ final class PresenceControllerTests: XCTestCase {
             music: music,
             catalog: catalog,
             uploader: uploader,
+            imgbbUploader: imgbbUploader,
             options: options,
             discordClient: discord,
             musicRunning: { box.music },
@@ -371,7 +376,7 @@ final class PresenceControllerTests: XCTestCase {
     func testStorefrontChangeUpdatesCatalog() async {
         let h = makeHarness()
         var options = h.controller.options
-        options.storefronts = ["KR", "US"]
+        options.catalogRegion = .southKorea
         h.controller.options = options
         try? await Task.sleep(for: .milliseconds(200))
         let storefronts = await h.catalog.storefronts
@@ -395,6 +400,88 @@ final class PresenceControllerTests: XCTestCase {
         await h.controller.refresh()
         let matches = await h.catalog.matchCount
         XCTAssertEqual(matches, 2, "Invalidating the artwork cache forces a fresh catalog lookup")
+    }
+
+    func testAirPlayOutputIsDetectedAndIncludedWhenEnabled() async {
+        var options = PresenceOptions()
+        options.mentionAirPlayDevice = true
+        let h = makeHarness(options: options)
+        h.music.snapshot = track()
+        h.music.airPlayDevices = ["Living Room"]
+        h.controller.start()
+        try? await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(h.controller.airPlayOutput, "Living Room")
+        let sent = await h.discord.sentActivities
+        XCTAssertTrue(sent.contains { $0.state?.contains("Living Room") == true })
+        h.controller.stop()
+    }
+
+    func testAirPlayOutputIsHiddenFromPresenceWhenDisabled() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        h.music.airPlayDevices = ["Living Room"]
+        h.controller.start()
+        try? await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(h.controller.airPlayOutput, "Living Room")
+        let sent = await h.discord.sentActivities
+        XCTAssertTrue(sent.allSatisfy { $0.state?.contains("Living Room") != true })
+        h.controller.stop()
+    }
+
+    func testImgBBHostIsUsedWhenConfigured() async {
+        var options = PresenceOptions()
+        options.artworkHost = .imgbb
+        options.imgbbAPIKey = "test-key"
+        let imgbb = FakeUploader()
+        imgbb.result = .success(UploadedArtwork(url: "https://i.ibb.co/abc/cover.png"))
+        let h = makeHarness(options: options, imgbbUploader: imgbb)
+        await h.catalog.setResult(nil)
+        h.music.snapshot = track()
+        h.music.artworkData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
+        await h.controller.refresh()
+        let sent = await h.discord.sentActivities
+        XCTAssertEqual(sent.first?.assets?.largeImage, "https://i.ibb.co/abc/cover.png")
+        XCTAssertEqual(imgbb.uploadCount, 1)
+        XCTAssertEqual(h.uploader.uploadCount, 0, "litterbox must not be used when ImgBB is selected")
+    }
+
+    func testImgBBWithoutKeyFallsBackToLitterbox() async {
+        var options = PresenceOptions()
+        options.artworkHost = .imgbb
+        options.imgbbAPIKey = "   "
+        let imgbb = FakeUploader()
+        let h = makeHarness(options: options, imgbbUploader: imgbb)
+        await h.catalog.setResult(nil)
+        h.music.snapshot = track()
+        h.music.artworkData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
+        await h.controller.refresh()
+        XCTAssertEqual(imgbb.uploadCount, 0)
+        XCTAssertEqual(h.uploader.uploadCount, 1)
+    }
+
+    func testExpiredTemporaryArtworkIsUploadedAgain() async {
+        let h = makeHarness()
+        await h.catalog.setResult(nil)
+        // An upload that expires immediately (like a litterbox URL after its hour is up).
+        h.uploader.result = .success(UploadedArtwork(url: "https://files.example.com/art.png", expiresAt: Date().addingTimeInterval(-5)))
+        h.music.snapshot = track()
+        h.music.artworkData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
+        await h.controller.refresh()
+        XCTAssertEqual(h.uploader.uploadCount, 1)
+        await h.controller.refresh()
+        XCTAssertEqual(h.uploader.uploadCount, 2, "Expired uploads must be re-resolved")
+
+        // A permanent upload (no expiry) is cached and not uploaded again.
+        h.uploader.result = .success(UploadedArtwork(url: "https://files.example.com/permanent.png", expiresAt: nil))
+        await h.controller.refresh()
+        await h.controller.refresh()
+        XCTAssertEqual(h.uploader.uploadCount, 3)
+    }
+
+    func testSeekForwardsToMusic() async {
+        let h = makeHarness()
+        await h.controller.seek(to: 42.5)
+        XCTAssertEqual(h.music.seekPositions, [42.5])
     }
 
     func testStartAndStopLifecycle() async {

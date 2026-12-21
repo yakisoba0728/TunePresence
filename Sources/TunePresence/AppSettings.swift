@@ -2,12 +2,13 @@ import Foundation
 import Observation
 import ServiceManagement
 import TunePresenceCore
+import TunePresenceL10n
 
-/// User-selectable UI language.
-enum AppLanguage: String, CaseIterable, Codable, Identifiable {
-    case system
-    case english
-    case korean
+/// How the menu bar icon behaves.
+enum MenuBarIconMode: String, CaseIterable, Codable, Identifiable {
+    case always
+    case whilePlaying
+    case hidden
 
     var id: String { rawValue }
 }
@@ -20,12 +21,15 @@ final class AppSettings {
         static let presence = "presenceOptions.v1"
         static let language = "language"
         static let onboarding = "hasCompletedOnboarding"
+        static let menuBarMode = "menuBarIconMode"
     }
 
     private let defaults: UserDefaults
 
     /// Called whenever the presence-related options change.
     @ObservationIgnored var onPresenceChange: ((PresenceOptions) -> Void)?
+    /// Called whenever the menu bar icon mode changes.
+    @ObservationIgnored var onMenuBarModeChange: ((MenuBarIconMode) -> Void)?
 
     /// Discord presence options. Persisted as JSON on every change.
     var presence: PresenceOptions {
@@ -50,6 +54,15 @@ final class AppSettings {
         }
     }
 
+    /// Controls whether the menu bar icon is shown (always, only while playing, or hidden).
+    var menuBarMode: MenuBarIconMode {
+        didSet {
+            guard menuBarMode != oldValue else { return }
+            defaults.set(menuBarMode.rawValue, forKey: Keys.menuBarMode)
+            onMenuBarModeChange?(menuBarMode)
+        }
+    }
+
     /// Mirrors `SMAppService.mainApp.status == .enabled`.
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String?
@@ -58,19 +71,25 @@ final class AppSettings {
         self.defaults = defaults
         if let data = defaults.data(forKey: Keys.presence),
            let decoded = try? JSONDecoder().decode(PresenceOptions.self, from: data) {
-            var options = decoded
-            // Fill in anything missing from older stored versions.
-            if options.storefronts.isEmpty { options.storefronts = PresenceOptions().storefronts }
-            if options.pollInterval <= 0 { options.pollInterval = 1.0 }
-            if options.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                options.discordClientID = PresenceOptions.defaultClientID
-            }
-            self.presence = options
+            self.presence = decoded
         } else {
             self.presence = PresenceOptions()
         }
-        self.language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .system
+
+        let storedLanguage = defaults.string(forKey: Keys.language) ?? ""
+        if let language = AppLanguage(rawValue: storedLanguage) {
+            self.language = language
+        } else {
+            // Migrate values stored by versions that used case names ("korean", "english", "system").
+            switch storedLanguage {
+            case "korean": self.language = .korean
+            case "english": self.language = .english
+            default: self.language = .system
+            }
+        }
+
         self.hasCompletedOnboarding = defaults.bool(forKey: Keys.onboarding)
+        self.menuBarMode = MenuBarIconMode(rawValue: defaults.string(forKey: Keys.menuBarMode) ?? "") ?? .always
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 

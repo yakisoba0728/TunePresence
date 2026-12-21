@@ -26,6 +26,8 @@ public final class PresenceController {
     public private(set) var isMusicRunning: Bool = false
     /// Whether a Discord client is currently running.
     public private(set) var isDiscordRunning: Bool = false
+    /// Name of the active AirPlay output device (HomePod, Apple TV, …), when one is in use.
+    public private(set) var airPlayOutput: String?
     /// True while an activity is currently published on Discord.
     public private(set) var isPresenceActive: Bool = false
     /// Whether the process has been started.
@@ -36,6 +38,10 @@ public final class PresenceController {
         didSet { optionsDidChange(from: oldValue) }
     }
 
+    /// Called whenever artwork resolution finishes for a track (with the remote artwork URL, if any).
+    /// The app uses this to preload album art for the popover before it is opened.
+    @ObservationIgnored public var onArtworkResolved: ((NowPlaying, String?) -> Void)?
+
     // MARK: Logging
 
     private let logger = Logger(subsystem: "dev.tunepresence.app", category: "presence")
@@ -45,6 +51,7 @@ public final class PresenceController {
     private let music: MusicControlling
     private let catalog: any CatalogMatching
     private let uploader: ArtworkUploading
+    private let imgbbUploader: ArtworkUploading?
     private let socketDirectory: URL?
     private let musicRunningProvider: @MainActor () -> Bool
     private let discordRunningProvider: @MainActor () -> Bool
@@ -61,13 +68,18 @@ public final class PresenceController {
     private var lastConnectAttempt: Date = .distantPast
     private var connectionGeneration = 0
     private var sent: SentState?
+    private var tickCount = 0
 
+    private struct ArtworkOutcome: Sendable {
+        var artwork: ResolvedArtwork
+        var expiresAt: Date?
+    }
     private enum ArtworkResolution {
-        case resolved(ResolvedArtwork)
+        case resolved(ResolvedArtwork, expiresAt: Date?)
         case unavailable
     }
     private var artworkCache: [String: ArtworkResolution] = [:]
-    private var artworkTasks: [String: Task<ResolvedArtwork?, Never>] = [:]
+    private var artworkTasks: [String: Task<ArtworkOutcome?, Never>] = [:]
 
     private struct SentState {
         var fingerprint: String
@@ -91,6 +103,7 @@ public final class PresenceController {
         music: MusicControlling = MusicBridge(),
         catalog: (any CatalogMatching)? = nil,
         uploader: ArtworkUploading = LitterboxUploader(),
+        imgbbUploader: ArtworkUploading? = nil,
         socketDirectory: URL? = nil,
         options: PresenceOptions = PresenceOptions(),
         discordClient: (any DiscordIPCServicing)? = nil,
@@ -100,9 +113,10 @@ public final class PresenceController {
         self.music = music
         self.options = options
         self.socketDirectory = socketDirectory
-        let resolvedCatalog = catalog ?? ITunesCatalog(storefronts: options.storefronts)
+        let resolvedCatalog = catalog ?? ITunesCatalog(storefronts: options.catalogRegion.storefronts)
         self.catalog = resolvedCatalog
         self.uploader = uploader
+        self.imgbbUploader = imgbbUploader
         self.discord = discordClient ?? DiscordIPCClient(clientID: options.discordClientID, socketDirectory: socketDirectory)
         self.musicRunningProvider = musicRunning ?? {
             !NSRunningApplication.runningApplications(withBundleIdentifier: MusicApp.bundleIdentifier).isEmpty
@@ -199,6 +213,12 @@ public final class PresenceController {
         scheduleRefresh(delay: .milliseconds(250))
     }
 
+    /// Moves playback to `time` seconds into the current track.
+    public func seek(to time: TimeInterval) async {
+        await music.seek(to: time)
+        scheduleRefresh(delay: .milliseconds(200))
+    }
+
     // MARK: Options
 
     private func optionsDidChange(from old: PresenceOptions) {
@@ -213,11 +233,14 @@ public final class PresenceController {
             connectionGeneration += 1
             Task { @MainActor in await previous.disconnect() }
         }
-        if old.storefronts != options.storefronts {
-            let storefronts = options.storefronts
+        if old.catalogRegion != options.catalogRegion {
+            let storefronts = options.catalogRegion.storefronts
             Task { await catalog.updateStorefronts(storefronts) }
         }
-        if old.useCatalogArtwork != options.useCatalogArtwork || old.uploadLocalArtwork != options.uploadLocalArtwork {
+        if old.useCatalogArtwork != options.useCatalogArtwork
+            || old.uploadLocalArtwork != options.uploadLocalArtwork
+            || old.artworkHost != options.artworkHost
+            || old.imgbbAPIKey != options.imgbbAPIKey {
             artworkCache.removeAll()
             artworkTasks.removeAll()
         }
@@ -228,6 +251,12 @@ public final class PresenceController {
             || old.showWhenPaused != options.showWhenPaused
             || old.showProgress != options.showProgress
             || old.buttons != options.buttons
+            || old.mentionAirPlayDevice != options.mentionAirPlayDevice
+            || old.largeImageOverride != options.largeImageOverride
+            || old.smallImageURL != options.smallImageURL
+            || old.useCustomTemplate != options.useCustomTemplate
+            || old.detailsTemplate != options.detailsTemplate
+            || old.stateTemplate != options.stateTemplate
             || old.discordClientID != options.discordClientID {
             scheduleRefresh(delay: .milliseconds(50))
         }
@@ -250,6 +279,17 @@ public final class PresenceController {
         let discordRunning = discordRunningProvider()
         if isDiscordRunning != discordRunning { isDiscordRunning = discordRunning }
         await refresh()
+
+        // AirPlay device enumeration is comparatively slow, so poll it on the first tick and then every few ticks.
+        tickCount += 1
+        if tickCount == 1 || tickCount % 4 == 0 {
+            let devices = musicRunning ? await music.fetchActiveAirPlayDevices() : []
+            let output = devices.first
+            if output != airPlayOutput {
+                airPlayOutput = output
+                await refresh()
+            }
+        }
     }
 
     /// Fetches the current Apple Music snapshot and pushes the resulting presence.
@@ -275,6 +315,9 @@ public final class PresenceController {
         if snapshot != nowPlaying {
             nowPlaying = snapshot
         }
+        if !musicRunning, airPlayOutput != nil {
+            airPlayOutput = nil
+        }
         await syncPresence()
     }
 
@@ -289,7 +332,14 @@ public final class PresenceController {
             if artworkURL != art?.imageURL { artworkURL = art?.imageURL }
             let link = art?.trackViewURL.flatMap { URL(string: $0) }
             if trackLink != link { trackLink = link }
-            desired = ActivityBuilder.activity(for: snapshot, artwork: art, options: options, now: now)
+            onArtworkResolved?(snapshot, art?.imageURL)
+            desired = ActivityBuilder.activity(
+                for: snapshot,
+                artwork: art,
+                options: options,
+                now: now,
+                airPlayDevice: airPlayOutput
+            )
         } else {
             if artworkURL != nil { artworkURL = nil }
             if trackLink != nil { trackLink = nil }
@@ -432,12 +482,19 @@ public final class PresenceController {
         let key = snapshot.trackKey
         if let cached = artworkCache[key] {
             switch cached {
-            case .resolved(let art): return art
-            case .unavailable: return nil
+            case .resolved(let art, let expiresAt):
+                if let expiresAt, expiresAt <= Date() {
+                    // A temporary upload expired; resolve again.
+                    artworkCache[key] = nil
+                } else {
+                    return art
+                }
+            case .unavailable:
+                return nil
             }
         }
 
-        let task: Task<ResolvedArtwork?, Never>
+        let task: Task<ArtworkOutcome?, Never>
         if let existing = artworkTasks[key] {
             task = existing
         } else {
@@ -445,30 +502,36 @@ public final class PresenceController {
         }
         let resolved = await Self.firstValue(of: task, timeoutSeconds: artworkWaitSeconds)
         if let resolved {
-            artworkCache[key] = .resolved(resolved)
-            return resolved
+            artworkCache[key] = .resolved(resolved.artwork, expiresAt: resolved.expiresAt)
+            return resolved.artwork
         }
         return nil
     }
 
-    private func startArtworkTask(for snapshot: NowPlaying, key: String) -> Task<ResolvedArtwork?, Never> {
+    private func startArtworkTask(for snapshot: NowPlaying, key: String) -> Task<ArtworkOutcome?, Never> {
         let catalog = self.catalog
         let uploader = self.uploader
+        let injectedImgBB = self.imgbbUploader
         let music = self.music
-        let useCatalog = options.useCatalogArtwork
-        let uploadLocal = options.uploadLocalArtwork
+        let options = self.options
         let snapshotCopy = snapshot
 
-        let task = Task.detached(priority: .utility) { () -> ResolvedArtwork? in
-            if useCatalog, let match = await catalog.match(for: snapshotCopy) {
-                return match
+        let task = Task.detached(priority: .utility) { () -> ArtworkOutcome? in
+            if options.useCatalogArtwork, let match = await catalog.match(for: snapshotCopy) {
+                return ArtworkOutcome(artwork: match, expiresAt: nil)
             }
-            guard uploadLocal else { return nil }
+            guard options.uploadLocalArtwork else { return nil }
             guard let data = await music.fetchArtworkData(), !data.isEmpty else { return nil }
             let ext = Self.imageFileExtension(for: data)
+            let chosen: ArtworkUploading
+            if options.artworkHost == .imgbb, !options.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chosen = injectedImgBB ?? ImgBBUploader(apiKey: options.imgbbAPIKey)
+            } else {
+                chosen = uploader
+            }
             do {
-                let uploaded = try await uploader.upload(data, fileExtension: ext)
-                return ResolvedArtwork(imageURL: uploaded.url)
+                let uploaded = try await chosen.upload(data, fileExtension: ext)
+                return ArtworkOutcome(artwork: ResolvedArtwork(imageURL: uploaded.url), expiresAt: uploaded.expiresAt)
             } catch {
                 return nil
             }
@@ -478,7 +541,7 @@ public final class PresenceController {
             let result = await task.value
             guard let self else { return }
             if self.artworkTasks[key] == task { self.artworkTasks[key] = nil }
-            self.artworkCache[key] = result.map { ArtworkResolution.resolved($0) } ?? .unavailable
+            self.artworkCache[key] = result.map { ArtworkResolution.resolved($0.artwork, expiresAt: $0.expiresAt) } ?? .unavailable
         }
         return task
     }

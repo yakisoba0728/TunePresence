@@ -1,79 +1,68 @@
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
+
+/// Tabs of the settings window.
+enum SettingsTab: String, CaseIterable, Hashable {
+    case general
+    case presence
+    case artwork
+    case advanced
+    case about
+}
 
 /// The settings window (⌘,).
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var tab: SettingsTab
+
+    init(initialTab: SettingsTab = .general) {
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
-        let settings = model.settings
+        let l10n = model.l10n
+        TabView(selection: $tab) {
+            GeneralSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.general"), systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            PresenceSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.presence"), systemImage: "dot.radiowaves.left.and.right") }
+                .tag(SettingsTab.presence)
+            ArtworkSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.artwork"), systemImage: "photo.on.rectangle.angled") }
+                .tag(SettingsTab.artwork)
+            AdvancedSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.advanced"), systemImage: "wrench.and.screwdriver") }
+                .tag(SettingsTab.advanced)
+            AboutSettingsTab()
+                .tabItem { Label(l10n.t("settings.tab.about"), systemImage: "info.circle") }
+                .tag(SettingsTab.about)
+        }
+        .frame(width: 560, height: 540)
+        .localizedLayoutDirection(l10n)
+    }
+}
+
+// MARK: - Shared building blocks
+
+/// Scrollable tab page with the settings background.
+struct SettingsPage<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SettingsHeader()
-                PresenceSettingsCard(settings: settings)
-                ArtworkSettingsCard(settings: settings)
-                GeneralSettingsCard(settings: settings)
-                AdvancedSettingsCard(settings: settings)
-                SettingsFooter()
+                content
             }
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 520, height: 680)
         .background(SettingsBackground())
     }
 }
 
-// MARK: - Header / footer
-
-private struct SettingsHeader: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let l10n = model.l10n
-        HStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 58, height: 58)
-                .shadow(color: Theme.pink.opacity(0.25), radius: 8, y: 4)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("TunePresence")
-                    .font(.system(size: 20, weight: .bold))
-                Text(l10n.t("app.tagline"))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            ConnectionPill(state: model.controller.connection, l10n: l10n)
-                .help(model.controller.lastError ?? "")
-        }
-        .padding(.bottom, 2)
-    }
-}
-
-private struct SettingsFooter: View {
-    @Environment(AppModel.self) private var model
-
-    private var version: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
-    }
-
-    var body: some View {
-        let l10n = model.l10n
-        HStack(spacing: 8) {
-            Text("TunePresence \(version)")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.tertiary)
-            Spacer()
-            Text(l10n.t("settings.disclaimer"))
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, 2)
-    }
-}
-
-private struct SettingsBackground: View {
+struct SettingsBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -81,8 +70,8 @@ private struct SettingsBackground: View {
             Color(nsColor: .windowBackgroundColor)
             LinearGradient(
                 colors: [
-                    Theme.purple.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                    Theme.pink.opacity(colorScheme == .dark ? 0.07 : 0.04),
+                    Theme.violet.opacity(colorScheme == .dark ? 0.10 : 0.05),
+                    Theme.pink.opacity(colorScheme == .dark ? 0.07 : 0.035),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -92,34 +81,80 @@ private struct SettingsBackground: View {
     }
 }
 
-// MARK: - Reusable pieces
+struct SettingsHero: View {
+    @Environment(AppModel.self) private var model
 
-private struct SettingsCard<Content: View>: View {
+    var body: some View {
+        let l10n = model.l10n
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 62, height: 62)
+                .shadow(color: Theme.pink.opacity(0.28), radius: 9, y: 4)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("TunePresence")
+                    .font(.system(size: 22, weight: .bold))
+                Text(l10n.t("app.tagline"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            ConnectionPill(state: model.controller.connection, l10n: l10n)
+                .help(model.controller.lastError ?? "")
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Theme.violet.opacity(0.18),
+                            Theme.pink.opacity(0.11),
+                            Theme.coral.opacity(0.07),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(.primary.opacity(0.07), lineWidth: 0.5)
+        )
+    }
+}
+
+struct SettingsCard<Content: View>: View {
     let title: String
     let systemImage: String
+    var tint: Color = Theme.pink
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.pink)
-                Text(title.uppercased())
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .kerning(0.5)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .fill(LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .top, endPoint: .bottom))
+                    )
+                Text(title)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.85))
             }
             .padding(.leading, 4)
 
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 12) {
                 content
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.62))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -129,7 +164,7 @@ private struct SettingsCard<Content: View>: View {
     }
 }
 
-private struct SettingsRow<Control: View>: View {
+struct SettingsRow<Control: View>: View {
     let label: String
     var footnote: String?
     @ViewBuilder var control: Control
@@ -152,158 +187,112 @@ private struct SettingsRow<Control: View>: View {
     }
 }
 
-private struct CardDivider: View {
+struct SettingsToggle: View {
+    @Binding var isOn: Bool
+    var disabled: Bool = false
+
+    var body: some View {
+        Toggle("", isOn: $isOn)
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
+            .disabled(disabled)
+    }
+}
+
+struct CardDivider: View {
     var body: some View {
         Divider().opacity(0.55)
     }
 }
 
-// MARK: - Presence
-
-private struct PresenceSettingsCard: View {
-    @Bindable var settings: AppSettings
-    @Environment(AppModel.self) private var model
+struct SettingsFootnote: View {
+    let text: String
 
     var body: some View {
-        let l10n = model.l10n
-        SettingsCard(title: l10n.t("settings.section.presence"), systemImage: "dot.radiowaves.left.and.right") {
-            SettingsRow(label: l10n.t("settings.activityKind")) {
-                Picker("", selection: $settings.presence.activityKind) {
-                    Text(l10n.t("settings.kind.listening")).tag(ActivityKind.listening)
-                    Text(l10n.t("settings.kind.playing")).tag(ActivityKind.playing)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 190)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.statusDisplay")) {
-                Picker("", selection: $settings.presence.statusDisplay) {
-                    Text(l10n.t("settings.status.details")).tag(StatusDisplay.details)
-                    Text(l10n.t("settings.status.state")).tag(StatusDisplay.state)
-                    Text(l10n.t("settings.status.name")).tag(StatusDisplay.name)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 150)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.secondLine")) {
-                Picker("", selection: $settings.presence.secondLine) {
-                    Text(l10n.t("settings.second.artistAndAlbum")).tag(SecondLineStyle.artistAndAlbum)
-                    Text(l10n.t("settings.second.artist")).tag(SecondLineStyle.artist)
-                    Text(l10n.t("settings.second.album")).tag(SecondLineStyle.album)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 150)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.showProgress")) {
-                Toggle("", isOn: $settings.presence.showProgress)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.showWhenPaused")) {
-                Toggle("", isOn: $settings.presence.showWhenPaused)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.buttons")) {
-                Picker("", selection: $settings.presence.buttons) {
-                    Text(l10n.t("settings.buttons.appleMusic")).tag(LinkButtonStyle.appleMusic)
-                    Text(l10n.t("settings.buttons.both")).tag(LinkButtonStyle.both)
-                    Text(l10n.t("settings.buttons.spotify")).tag(LinkButtonStyle.spotify)
-                    Text(l10n.t("settings.buttons.none")).tag(LinkButtonStyle.none)
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 150)
-            }
-        }
-    }
-}
-
-// MARK: - Artwork
-
-private struct ArtworkSettingsCard: View {
-    @Bindable var settings: AppSettings
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let l10n = model.l10n
-        SettingsCard(title: l10n.t("settings.section.artwork"), systemImage: "photo.on.rectangle.angled") {
-            SettingsRow(label: l10n.t("settings.catalogArtwork"), footnote: l10n.t("settings.catalogArtwork.footnote")) {
-                Toggle("", isOn: $settings.presence.useCatalogArtwork)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.localArtwork"), footnote: l10n.t("settings.localArtwork.footnote")) {
-                Toggle("", isOn: $settings.presence.uploadLocalArtwork)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .disabled(!settings.presence.useCatalogArtwork)
-            }
-        }
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 // MARK: - General
 
-private struct GeneralSettingsCard: View {
-    @Bindable var settings: AppSettings
+private struct GeneralSettingsTab: View {
     @Environment(AppModel.self) private var model
 
     private let intervals: [Double] = [0.5, 1.0, 2.0, 5.0]
 
     var body: some View {
+        @Bindable var settings = model.settings
         let l10n = model.l10n
-        SettingsCard(title: l10n.t("settings.section.general"), systemImage: "gearshape") {
-            VStack(alignment: .leading, spacing: 4) {
-                SettingsRow(label: l10n.t("settings.launchAtLogin")) {
-                    Toggle("", isOn: Binding(
-                        get: { settings.launchAtLogin },
-                        set: { settings.setLaunchAtLogin($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
+        SettingsPage {
+            SettingsHero()
+
+            SettingsCard(title: l10n.t("settings.section.general"), systemImage: "gearshape", tint: Theme.indigo) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.menuBar")) {
+                        Picker("", selection: $settings.menuBarMode) {
+                            Text(l10n.t("settings.menubar.always")).tag(MenuBarIconMode.always)
+                            Text(l10n.t("settings.menubar.whilePlaying")).tag(MenuBarIconMode.whilePlaying)
+                            Text(l10n.t("settings.menubar.hidden")).tag(MenuBarIconMode.hidden)
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(width: 200)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.menuBar.footnote"))
                 }
-                if let error = settings.launchAtLoginError {
-                    Text(error)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.refresh")) {
-                Picker("", selection: $settings.presence.pollInterval) {
-                    ForEach(intervals, id: \.self) { interval in
-                        Text(intervalLabel(interval)).tag(interval)
+                CardDivider()
+                VStack(alignment: .leading, spacing: 4) {
+                    SettingsRow(label: l10n.t("settings.launchAtLogin")) {
+                        SettingsToggle(isOn: Binding(
+                            get: { settings.launchAtLogin },
+                            set: { settings.setLaunchAtLogin($0) }
+                        ))
+                    }
+                    if let error = settings.launchAtLoginError {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 110)
-            }
-            CardDivider()
-            SettingsRow(label: l10n.t("settings.language")) {
-                Picker("", selection: $settings.language) {
-                    Text(l10n.t("settings.language.system")).tag(AppLanguage.system)
-                    Text("English").tag(AppLanguage.english)
-                    Text("한국어").tag(AppLanguage.korean)
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.refresh")) {
+                    Picker("", selection: $settings.presence.pollInterval) {
+                        ForEach(intervals, id: \.self) { interval in
+                            Text(intervalLabel(interval)).tag(interval)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 110)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 110)
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.language")) {
+                    Picker("", selection: $settings.language) {
+                        Text(l10n.t("settings.language.system")).tag(AppLanguage.system)
+                        Divider()
+                        ForEach(AppLanguage.allCases.filter { $0 != .system }) { language in
+                            Text(language.nativeName).tag(language)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(role: .destructive) {
+                    model.quit()
+                } label: {
+                    Label(l10n.t("settings.quit"), systemImage: "power")
+                }
+                .controlSize(.regular)
             }
         }
     }
@@ -314,60 +303,323 @@ private struct GeneralSettingsCard: View {
     }
 }
 
-// MARK: - Advanced
+// MARK: - Presence
 
-private struct AdvancedSettingsCard: View {
-    @Bindable var settings: AppSettings
+private struct PresenceSettingsTab: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var settings = model.settings
         let l10n = model.l10n
-        SettingsCard(title: l10n.t("settings.section.advanced"), systemImage: "wrench.and.screwdriver") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(l10n.t("settings.clientID"))
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer(minLength: 8)
-                    TextField("", text: $settings.presence.discordClientID)
+        SettingsPage {
+            SettingsCard(title: l10n.t("settings.section.presence"), systemImage: "dot.radiowaves.left.and.right", tint: Theme.pink) {
+                SettingsRow(label: l10n.t("settings.activityKind")) {
+                    Picker("", selection: $settings.presence.activityKind) {
+                        Text(l10n.t("settings.kind.listening")).tag(ActivityKind.listening)
+                        Text(l10n.t("settings.kind.playing")).tag(ActivityKind.playing)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.statusDisplay")) {
+                    Picker("", selection: $settings.presence.statusDisplay) {
+                        Text(l10n.t("settings.status.details")).tag(StatusDisplay.details)
+                        Text(l10n.t("settings.status.state")).tag(StatusDisplay.state)
+                        Text(l10n.t("settings.status.name")).tag(StatusDisplay.name)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.secondLine")) {
+                    Picker("", selection: $settings.presence.secondLine) {
+                        Text(l10n.t("settings.second.artistAndAlbum")).tag(SecondLineStyle.artistAndAlbum)
+                        Text(l10n.t("settings.second.artist")).tag(SecondLineStyle.artist)
+                        Text(l10n.t("settings.second.album")).tag(SecondLineStyle.album)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.buttons")) {
+                    Picker("", selection: $settings.presence.buttons) {
+                        Text(l10n.t("settings.buttons.appleMusic")).tag(LinkButtonStyle.appleMusic)
+                        Text(l10n.t("settings.buttons.both")).tag(LinkButtonStyle.both)
+                        Text(l10n.t("settings.buttons.spotify")).tag(LinkButtonStyle.spotify)
+                        Text(l10n.t("settings.buttons.none")).tag(LinkButtonStyle.none)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 160)
+                }
+            }
+
+            SettingsCard(title: l10n.t("settings.section.display"), systemImage: "slider.horizontal.3", tint: Theme.violet) {
+                SettingsRow(label: l10n.t("settings.showProgress")) {
+                    SettingsToggle(isOn: $settings.presence.showProgress)
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.showWhenPaused")) {
+                    SettingsToggle(isOn: $settings.presence.showWhenPaused)
+                }
+                CardDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.includeAirPlay")) {
+                        SettingsToggle(isOn: $settings.presence.mentionAirPlayDevice)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.includeAirPlay.footnote"))
+                }
+            }
+
+            SettingsCard(title: l10n.t("settings.customTemplate"), systemImage: "textformat", tint: Theme.coral) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.customTemplate")) {
+                        SettingsToggle(isOn: $settings.presence.useCustomTemplate)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.customTemplate.footnote"))
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.templateDetails")) {
+                    TextField("{title}", text: $settings.presence.detailsTemplate)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .frame(width: 168)
-                    Button(l10n.t("settings.reset")) {
-                        settings.presence.discordClientID = PresenceOptions.defaultClientID
+                        .frame(width: 220)
+                        .disabled(!settings.presence.useCustomTemplate)
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.templateState")) {
+                    TextField("{artist} • {album}", text: $settings.presence.stateTemplate)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .frame(width: 220)
+                        .disabled(!settings.presence.useCustomTemplate)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Artwork
+
+private struct ArtworkSettingsTab: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        let l10n = model.l10n
+        SettingsPage {
+            SettingsCard(title: l10n.t("settings.section.artwork"), systemImage: "photo.on.rectangle.angled", tint: Theme.coral) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.catalogArtwork")) {
+                        SettingsToggle(isOn: $settings.presence.useCatalogArtwork)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.catalogArtwork.footnote"))
+                }
+                CardDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.localArtwork")) {
+                        SettingsToggle(isOn: $settings.presence.uploadLocalArtwork, disabled: !settings.presence.useCatalogArtwork)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.localArtwork.footnote"))
+                }
+                CardDivider()
+                SettingsRow(label: l10n.t("settings.catalogRegion")) {
+                    Picker("", selection: $settings.presence.catalogRegion) {
+                        Text(l10n.t("settings.region.auto")).tag(CatalogRegion.automatic)
+                        Text(l10n.t("settings.region.us")).tag(CatalogRegion.unitedStates)
+                        Text(l10n.t("settings.region.jp")).tag(CatalogRegion.japan)
+                        Text(l10n.t("settings.region.kr")).tag(CatalogRegion.southKorea)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 200)
+                }
+            }
+
+            SettingsCard(title: l10n.t("settings.section.hosting"), systemImage: "arrow.up.to.line.circle", tint: Theme.violet) {
+                SettingsRow(label: l10n.t("settings.artworkHost")) {
+                    Picker("", selection: $settings.presence.artworkHost) {
+                        Text(l10n.t("settings.artworkHost.litterbox")).tag(ArtworkHost.litterbox)
+                        Text(l10n.t("settings.artworkHost.imgbb")).tag(ArtworkHost.imgbb)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: 220)
+                    .disabled(!settings.presence.uploadLocalArtwork)
+                }
+                if settings.presence.artworkHost == .imgbb {
+                    CardDivider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        SettingsRow(label: l10n.t("settings.imgbbKey")) {
+                            TextField("API key", text: $settings.presence.imgbbAPIKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(width: 220)
+                        }
+                        SettingsFootnote(text: l10n.t("settings.imgbbKey.footnote"))
+                    }
+                }
+            }
+
+            SettingsCard(title: l10n.t("settings.section.discordImages"), systemImage: "photo.stack", tint: Theme.magenta) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.largeImageOverride")) {
+                        TextField("https://…", text: $settings.presence.largeImageOverride)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(width: 220)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.largeImageOverride.footnote"))
+                }
+                CardDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsRow(label: l10n.t("settings.smallImage")) {
+                        TextField("https://…", text: $settings.presence.smallImageURL)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(width: 220)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.smallImage.footnote"))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Advanced
+
+private struct AdvancedSettingsTab: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        let l10n = model.l10n
+        SettingsPage {
+            SettingsCard(title: l10n.t("settings.section.advanced"), systemImage: "wrench.and.screwdriver", tint: Theme.indigo) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(l10n.t("settings.clientID"))
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer(minLength: 8)
+                        TextField("", text: $settings.presence.discordClientID)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(width: 170)
+                        Button(l10n.t("settings.reset")) {
+                            settings.presence.discordClientID = PresenceOptions.defaultClientID
+                        }
+                        .controlSize(.small)
+                        .disabled(settings.presence.discordClientID == PresenceOptions.defaultClientID)
+                    }
+                    SettingsFootnote(text: l10n.t("settings.clientID.footnote"))
+                }
+                CardDivider()
+                HStack(spacing: 8) {
+                    Button {
+                        model.reconnect()
+                    } label: {
+                        Label(l10n.t("settings.reconnect"), systemImage: "arrow.clockwise")
                     }
                     .controlSize(.small)
-                    .disabled(settings.presence.discordClientID == PresenceOptions.defaultClientID)
+
+                    Button {
+                        Task { await model.clearCaches() }
+                    } label: {
+                        Label(l10n.t("settings.clearCache"), systemImage: "trash")
+                    }
+                    .controlSize(.small)
+                    .disabled(model.isClearingCache)
+
+                    Button {
+                        Task { await model.copyDiagnostics() }
+                    } label: {
+                        Label(l10n.t("settings.copyDiagnostics"), systemImage: "doc.on.doc")
+                    }
+                    .controlSize(.small)
+
+                    Spacer()
                 }
-                Text(l10n.t("settings.clientID.footnote"))
-                    .font(.system(size: 11))
+                if model.cacheClearedAt != nil || model.diagnosticsCopiedAt != nil {
+                    HStack(spacing: 10) {
+                        if model.cacheClearedAt != nil {
+                            Text(l10n.t("settings.cacheCleared"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.green)
+                                .transition(.opacity)
+                        }
+                        if model.diagnosticsCopiedAt != nil {
+                            Text(l10n.t("settings.diagnosticsCopied"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.green)
+                                .transition(.opacity)
+                        }
+                        Spacer()
+                    }
+                }
+                CardDivider()
+                HStack(spacing: 10) {
+                    ConnectionPill(state: model.controller.connection, l10n: l10n)
+                    if let error = model.controller.lastError {
+                        Text(error)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - About
+
+private struct AboutSettingsTab: View {
+    @Environment(AppModel.self) private var model
+
+    private var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+    }
+
+    var body: some View {
+        let l10n = model.l10n
+        SettingsPage {
+            VStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 96, height: 96)
+                    .shadow(color: Theme.pink.opacity(0.3), radius: 14, y: 7)
+                Text("TunePresence")
+                    .font(.system(size: 24, weight: .bold))
+                Text("\(l10n.t("settings.about.madeWith")) · v\(version)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(l10n.t("app.tagline"))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+
+            SettingsCard(title: l10n.t("settings.about.creditsTitle"), systemImage: "heart.fill", tint: Theme.pink) {
+                Text(l10n.t("settings.about.credits"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                CardDivider()
+                Text(l10n.t("settings.about.license"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
             }
-            CardDivider()
-            HStack(spacing: 8) {
-                Button {
-                    model.reconnect()
-                } label: {
-                    Label(l10n.t("settings.reconnect"), systemImage: "arrow.clockwise")
-                }
-                .controlSize(.small)
 
-                Button {
-                    Task { await model.clearCaches() }
-                } label: {
-                    Label(l10n.t("settings.clearCache"), systemImage: "trash")
-                }
-                .controlSize(.small)
-                .disabled(model.isClearingCache)
-
-                if model.cacheClearedAt != nil {
-                    Text(l10n.t("settings.cacheCleared"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.green)
-                        .transition(.opacity)
-                }
-                Spacer()
-            }
+            Text(l10n.t("settings.disclaimer"))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity)
         }
     }
 }

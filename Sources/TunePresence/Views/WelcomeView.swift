@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
 
 /// First-launch onboarding window content.
 struct WelcomeView: View {
@@ -10,91 +11,110 @@ struct WelcomeView: View {
     var body: some View {
         let l10n = model.l10n
         VStack(spacing: 0) {
-                Spacer(minLength: 30)
+            Spacer(minLength: 34)
 
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 96, height: 96)
-                    .shadow(color: Theme.pink.opacity(0.45), radius: 22, y: 10)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 100, height: 100)
+                .shadow(color: Theme.pink.opacity(0.5), radius: 24, y: 12)
 
-                Text(l10n.t("welcome.title"))
-                    .font(.system(size: 25, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.top, 16)
+            Text(l10n.t("welcome.title"))
+                .font(.system(size: 25, weight: .bold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.top, 18)
 
-                Text(l10n.t("welcome.subtitle"))
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 46)
-                    .padding(.top, 7)
+            Text(l10n.t("welcome.subtitle"))
+                .font(.system(size: 13.5))
+                .foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 48)
+                .padding(.top, 8)
 
-                VStack(alignment: .leading, spacing: 13) {
-                    featureRow(
-                        icon: "menubar.rectangle",
-                        title: l10n.t("welcome.feature1.title"),
-                        body: l10n.t("welcome.feature1.body")
-                    )
-                    featureRow(
-                        icon: "photo.on.rectangle.angled",
-                        title: l10n.t("welcome.feature2.title"),
-                        body: l10n.t("welcome.feature2.body")
-                    )
-                    featureRow(
-                        icon: "lock.shield.fill",
-                        title: l10n.t("welcome.feature3.title"),
-                        body: l10n.t("welcome.feature3.body")
-                    )
-                }
-                .padding(.horizontal, 44)
-                .padding(.top, 24)
+            VStack(alignment: .leading, spacing: 14) {
+                featureRow(
+                    icon: "menubar.rectangle",
+                    tint: Theme.coral,
+                    title: l10n.t("welcome.feature1.title"),
+                    body: l10n.t("welcome.feature1.body")
+                )
+                featureRow(
+                    icon: "photo.on.rectangle.angled",
+                    tint: Theme.pink,
+                    title: l10n.t("welcome.feature2.title"),
+                    body: l10n.t("welcome.feature2.body")
+                )
+                featureRow(
+                    icon: "lock.shield.fill",
+                    tint: Theme.violet,
+                    title: l10n.t("welcome.feature3.title"),
+                    body: l10n.t("welcome.feature3.body")
+                )
+            }
+            .padding(.horizontal, 44)
+            .padding(.top, 26)
 
-                Spacer(minLength: 16)
+            Spacer(minLength: 16)
 
-                permissionCard(l10n)
-                    .padding(.horizontal, 30)
-
-                Text(l10n.t("welcome.note"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .padding(.top, 10)
-
-                Button(action: onFinish) {
-                    Text(l10n.t("welcome.start"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Theme.accent)
-                        )
-                        .shadow(color: Theme.pink.opacity(0.4), radius: 12, y: 5)
-                }
-                .buttonStyle(PressButtonStyle())
+            permissionCard(l10n)
                 .padding(.horizontal, 30)
-                .padding(.top, 14)
-                .padding(.bottom, 28)
+
+            Text(l10n.t("welcome.note"))
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.48))
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
+
+            Button(action: onFinish) {
+                Text(l10n.t("welcome.start"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(Theme.accent)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(
+                                LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.0)], startPoint: .top, endPoint: .center)
+                            )
+                    )
+                    .shadow(color: Theme.pink.opacity(0.4), radius: 14, y: 6)
+            }
+            .buttonStyle(PressButtonStyle())
+            .padding(.horizontal, 30)
+            .padding(.top, 16)
+            .padding(.bottom, 28)
         }
-        .frame(width: 480, height: 660)
+        .frame(width: 500, height: 680)
         .background(WelcomeBackground())
         .environment(\.colorScheme, .dark)
+        .localizedLayoutDirection(l10n)
         .task {
             model.refreshAccessStatus()
         }
     }
 
-    private func featureRow(icon: String, title: String, body: String) -> some View {
+    private func featureRow(icon: String, tint: Color, title: String, body: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(.white.opacity(0.10))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(0.85), tint.opacity(0.55)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.pink)
+                    .foregroundStyle(.white)
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 36, height: 36)
+            .shadow(color: tint.opacity(0.35), radius: 6, y: 3)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -102,7 +122,7 @@ struct WelcomeView: View {
                     .foregroundStyle(.white)
                 Text(body)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(.white.opacity(0.64))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -111,16 +131,16 @@ struct WelcomeView: View {
 
     @ViewBuilder
     private func permissionCard(_ l10n: L10n) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 11) {
                 ZStack {
                     Circle()
-                        .fill(permissionTint.opacity(0.18))
+                        .fill(permissionTint.opacity(0.2))
                     Image(systemName: permissionIcon)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(permissionTint)
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: 34, height: 34)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(permissionTitle(l10n))
@@ -128,7 +148,7 @@ struct WelcomeView: View {
                         .foregroundStyle(.white)
                     Text(permissionBody(l10n))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.white.opacity(0.64))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -154,20 +174,20 @@ struct WelcomeView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .background(Capsule().fill(.white.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
                 }
                 .buttonStyle(PressButtonStyle())
                 .disabled(model.isRequestingAccess)
             }
         }
-        .padding(14)
+        .padding(15)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.white.opacity(0.07))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.white.opacity(0.11), lineWidth: 0.5)
         )
     }
 
@@ -209,15 +229,15 @@ private struct WelcomeBackground: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.10, green: 0.07, blue: 0.18),
-                    Color(red: 0.05, green: 0.05, blue: 0.11),
+                    Color(red: 0.10, green: 0.07, blue: 0.19),
+                    Color(red: 0.05, green: 0.045, blue: 0.11),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            glow(Theme.pink, opacity: 0.55, size: 620, x: 180, y: -240)
-            glow(Theme.indigo, opacity: 0.6, size: 620, x: -190, y: 260)
-            glow(Theme.purple, opacity: 0.35, size: 460, x: 50, y: 30)
+            glow(Theme.coral, opacity: 0.5, size: 660, x: 190, y: -250)
+            glow(Theme.indigo, opacity: 0.62, size: 660, x: -200, y: 270)
+            glow(Theme.magenta, opacity: 0.32, size: 480, x: 60, y: 30)
         }
         .ignoresSafeArea()
         .clipped()
@@ -235,52 +255,5 @@ private struct WelcomeBackground: View {
             )
             .frame(width: size, height: size)
             .offset(x: x, y: y)
-    }
-}
-
-/// Hosts `WelcomeView` in a standalone window for first launch.
-@MainActor
-final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
-    private let model: AppModel
-
-    init(model: AppModel) {
-        self.model = model
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 660),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.title = "TunePresence"
-        window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(red: 0.06, green: 0.05, blue: 0.12, alpha: 1)
-        window.isReleasedWhenClosed = false
-        window.center()
-        super.init(window: window)
-        window.delegate = self
-        // The root view needs `self` so its finish action can close the window.
-        let finishAction: () -> Void = { [weak self] in self?.finish() }
-        window.contentView = NSHostingView(rootView: WelcomeView(onFinish: finishAction).environment(model))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func present() {
-        NSApp.activate(ignoringOtherApps: true)
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    private func finish() {
-        model.settings.hasCompletedOnboarding = true
-        close()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        // Closing the welcome window manually also counts as completing onboarding.
-        model.settings.hasCompletedOnboarding = true
     }
 }

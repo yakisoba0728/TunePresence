@@ -1,26 +1,28 @@
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
 
 /// Shared visual language for TunePresence.
 enum Theme {
-    static let pink = Color(red: 0.98, green: 0.18, blue: 0.36)
-    static let magenta = Color(red: 0.87, green: 0.22, blue: 0.66)
-    static let purple = Color(red: 0.60, green: 0.33, blue: 0.97)
-    static let indigo = Color(red: 0.36, green: 0.36, blue: 0.96)
+    static let coral = Color(red: 1.00, green: 0.24, blue: 0.36)
+    static let pink = Color(red: 0.95, green: 0.18, blue: 0.45)
+    static let magenta = Color(red: 0.78, green: 0.20, blue: 0.68)
+    static let violet = Color(red: 0.48, green: 0.25, blue: 0.96)
+    static let indigo = Color(red: 0.33, green: 0.32, blue: 0.95)
 
     static let accent = LinearGradient(
-        colors: [pink, magenta, purple],
+        colors: [coral, pink, magenta, violet],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
     static let accentHorizontal = LinearGradient(
-        colors: [pink, purple],
+        colors: [coral, violet],
         startPoint: .leading,
         endPoint: .trailing
     )
 
-    static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
+    static let green = Color(red: 0.20, green: 0.80, blue: 0.36)
     static let orange = Color(red: 1.0, green: 0.62, blue: 0.04)
     static let yellow = Color(red: 1.0, green: 0.80, blue: 0.10)
     static let red = Color(red: 1.0, green: 0.27, blue: 0.23)
@@ -37,7 +39,7 @@ struct AppMark: View {
             Image(systemName: "music.note")
                 .font(.system(size: size * 0.5, weight: .bold))
                 .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
         }
         .frame(width: size, height: size)
         .shadow(color: Theme.pink.opacity(0.35), radius: size * 0.25, y: size * 0.1)
@@ -63,10 +65,10 @@ struct ConnectionPill: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, showsText ? 8 : 6)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(.primary.opacity(0.06)))
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+        .padding(.horizontal, showsText ? 9 : 6)
+        .padding(.vertical, 4.5)
+        .background(Capsule().fill(.primary.opacity(0.055)))
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.07), lineWidth: 0.5))
     }
 
     private var color: Color {
@@ -94,9 +96,9 @@ struct ConnectionPill: View {
 struct PressButtonStyle: SwiftUI.ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.65), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.65), value: configuration.isPressed)
     }
 }
 
@@ -114,13 +116,14 @@ struct HoverIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(.primary.opacity(hovering ? 0.95 : 0.6))
+                .foregroundStyle(.primary.opacity(hovering ? 0.95 : 0.58))
                 .frame(width: frameSize, height: frameSize)
-                .background(Circle().fill(.primary.opacity(hovering ? 0.08 : 0)))
+                .background(Circle().fill(.primary.opacity(hovering ? 0.075 : 0)))
                 .contentShape(Circle())
         }
         .buttonStyle(PressButtonStyle())
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
         .help(help)
     }
 }
@@ -141,11 +144,11 @@ struct EqualizerBadge: View {
                         .frame(width: 3, height: 5 + 11 * wave)
                 }
             }
-            .frame(width: 34, height: 26)
+            .frame(width: 36, height: 28)
             .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
         }
-        .padding(10)
+        .padding(12)
     }
 }
 
@@ -159,4 +162,11 @@ func formatTime(_ time: TimeInterval) -> String {
         return String(format: "%d:%02d:%02d", hours, minutes, seconds)
     }
     return String(format: "%d:%02d", minutes, seconds)
+}
+
+/// Applies the interface layout direction for right-to-left languages.
+extension View {
+    func localizedLayoutDirection(_ l10n: L10n) -> some View {
+        environment(\.layoutDirection, l10n.resolved.isRightToLeft ? .rightToLeft : .leftToRight)
+    }
 }

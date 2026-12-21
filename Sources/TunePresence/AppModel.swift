@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
 
 /// App-level coordinator that owns the settings, the presence controller and UI helpers.
 @MainActor
@@ -20,6 +21,10 @@ final class AppModel {
     var isRequestingAccess = false
     var isClearingCache = false
     var cacheClearedAt: Date?
+    var diagnosticsCopiedAt: Date?
+
+    /// Invoked by the app delegate to show the standalone "Now Playing" window.
+    @ObservationIgnored var onShowMainWindow: (() -> Void)?
 
     @ObservationIgnored private let catalogForCache: any CatalogMatching
     @ObservationIgnored private let accessRequester: () async -> Bool
@@ -35,7 +40,7 @@ final class AppModel {
     ) {
         let settings = settings ?? AppSettings()
         let resolvedMusic: any MusicControlling = music ?? MusicBridge()
-        let resolvedCatalog: any CatalogMatching = catalog ?? ITunesCatalog(storefronts: settings.presence.storefronts)
+        let resolvedCatalog: any CatalogMatching = catalog ?? ITunesCatalog(storefronts: settings.presence.catalogRegion.storefronts)
         let controller = PresenceController(
             music: resolvedMusic,
             catalog: resolvedCatalog,
@@ -58,6 +63,10 @@ final class AppModel {
         settings.onPresenceChange = { [weak self] options in
             self?.controller.options = options
         }
+        // Preload the UI artwork as soon as the controller has resolved it for a track.
+        controller.onArtworkResolved = { [weak self] snapshot, remoteURL in
+            self?.artworkStore.load(for: snapshot, remoteURL: remoteURL)
+        }
     }
 
     func start() {
@@ -66,6 +75,20 @@ final class AppModel {
     }
 
     var l10n: L10n { settings.l10n }
+
+    // MARK: Menu bar icon
+
+    /// Whether the menu bar status item should currently be inserted.
+    var isMenuBarIconVisible: Bool {
+        switch settings.menuBarMode {
+        case .always: return true
+        case .whilePlaying: return controller.nowPlaying?.state == .playing
+        case .hidden: return false
+        }
+    }
+
+    /// Whether the app should appear in the Dock (only when the menu bar icon is hidden).
+    var showsDockIcon: Bool { settings.menuBarMode == .hidden }
 
     // MARK: Music access
 
@@ -105,6 +128,13 @@ final class AppModel {
         await controller.sendPlaybackCommand(.previous)
     }
 
+    /// Seeks to `fraction` (0...1) of the current track.
+    func seek(toFraction fraction: Double) async {
+        guard let snapshot = controller.nowPlaying, snapshot.duration > 0 else { return }
+        let clamped = min(max(fraction, 0), 1)
+        await controller.seek(to: clamped * snapshot.duration)
+    }
+
     func openMusic() {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MusicApp.bundleIdentifier) {
             let configuration = NSWorkspace.OpenConfiguration()
@@ -135,5 +165,73 @@ final class AppModel {
 
     func quit() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: Diagnostics
+
+    /// Copies a diagnostic report (state, options, recent log lines) to the pasteboard.
+    func copyDiagnostics() async {
+        let info = Bundle.main.infoDictionary
+        let version = (info?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let build = (info?["CFBundleVersion"] as? String) ?? "-"
+        var lines: [String] = []
+        lines.append("TunePresence \(version) (\(build))")
+        lines.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        lines.append("Connection: \(connectionDescription)")
+        lines.append("Discord running: \(controller.isDiscordRunning) | Music running: \(controller.isMusicRunning) | Presence active: \(controller.isPresenceActive)")
+        if let np = controller.nowPlaying {
+            lines.append("Now playing: \(np.title) — \(np.artist) [\(np.state.rawValue)]")
+        } else {
+            lines.append("Now playing: -")
+        }
+        lines.append("Artwork URL: \(controller.artworkURL ?? "-")")
+        lines.append("AirPlay output: \(controller.airPlayOutput ?? "-")")
+        lines.append("Last error: \(controller.lastError ?? "-")")
+        lines.append("Last synced: \(controller.lastSyncedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "-")")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(settings.presence), let json = String(data: data, encoding: .utf8) {
+            lines.append("Options: \(json)")
+        }
+        lines.append("--- log (last 10 minutes) ---")
+        let logText = await Self.recentLogs()
+        lines.append(logText.isEmpty ? "(no log entries)" : logText)
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        diagnosticsCopiedAt = Date()
+    }
+
+    private var connectionDescription: String {
+        switch controller.connection {
+        case .disconnected: return "disconnected"
+        case .connecting: return "connecting"
+        case .connected(let user): return "connected as \(user?.displayName ?? "unknown")"
+        case .waitingForDiscord: return "waiting for Discord"
+        case .failed(let message): return "failed: \(message)"
+        }
+    }
+
+    private static func recentLogs() async -> String {
+        await Task.detached(priority: .utility) { () -> String in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+            process.arguments = [
+                "show", "--last", "10m", "--info", "--style", "compact",
+                "--predicate", "subsystem == \"dev.tunepresence.app\"",
+            ]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+            } catch {
+                return ""
+            }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let text = String(decoding: data, as: UTF8.self)
+            return text.split(separator: "\n").suffix(150).joined(separator: "\n")
+        }.value
     }
 }

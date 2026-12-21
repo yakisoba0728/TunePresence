@@ -31,7 +31,8 @@ public enum ActivityBuilder {
         for nowPlaying: NowPlaying,
         artwork: ResolvedArtwork?,
         options: PresenceOptions,
-        now: Date = Date()
+        now: Date = Date(),
+        airPlayDevice: String? = nil
     ) -> DiscordActivity? {
         switch nowPlaying.state {
         case .stopped:
@@ -43,8 +44,23 @@ public enum ActivityBuilder {
         }
 
         let title = fit(nowPlaying.title, min: 2, max: maxTextLength)
-        let secondLine = self.secondLine(for: nowPlaying, style: options.secondLine)
-            .map { fit($0, min: 2, max: maxTextLength) }
+        var secondLineText = self.secondLine(for: nowPlaying, style: options.secondLine)
+        if options.mentionAirPlayDevice, let device = airPlayDevice?.trimmingCharacters(in: .whitespacesAndNewlines), !device.isEmpty {
+            if let existing = secondLineText {
+                secondLineText = "\(existing) · \(device)"
+            } else {
+                secondLineText = device
+            }
+        }
+        var secondLine = secondLineText.map { fit($0, min: 2, max: maxTextLength) }
+
+        if options.useCustomTemplate {
+            let renderedDetails = renderTemplate(options.detailsTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
+            let renderedState = renderTemplate(options.stateTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
+            if !renderedDetails.isEmpty {
+                secondLine = renderedState.isEmpty ? nil : fit(renderedState, min: 2, max: maxTextLength)
+            }
+        }
 
         var activity = DiscordActivity()
         activity.type = options.activityKind == .listening ? 2 : 0
@@ -55,15 +71,38 @@ public enum ActivityBuilder {
         }
         activity.details = title
         activity.state = secondLine
+        if options.useCustomTemplate {
+            let renderedDetails = renderTemplate(options.detailsTemplate, nowPlaying: nowPlaying, airPlayDevice: airPlayDevice)
+            activity.details = fit(renderedDetails.isEmpty ? nowPlaying.title : renderedDetails, min: 2, max: maxTextLength)
+        }
         activity.detailsURL = validURL(artwork?.trackViewURL, maxLength: maxURLTextLength)
         activity.stateURL = validURL(artwork?.artistViewURL, maxLength: maxURLTextLength)
 
-        if let artwork, let imageURL = validURL(artwork.imageURL, maxLength: maxButtonURLLength, httpsOnly: true) {
+        var largeImage: String?
+        let override = options.largeImageOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !override.isEmpty {
+            if override.lowercased().hasPrefix("https://") {
+                largeImage = validURL(override, maxLength: maxButtonURLLength, httpsOnly: true)
+            } else if !override.lowercased().hasPrefix("http://"), override.count <= maxURLTextLength, !override.contains(where: { $0.isWhitespace }) {
+                largeImage = override // Discord application asset key
+            }
+        }
+        // No (valid) override: fall back to the resolved album artwork.
+        if largeImage == nil, let artwork {
+            largeImage = validURL(artwork.imageURL, maxLength: maxButtonURLLength, httpsOnly: true)
+        }
+
+        let smallImage = validURL(options.smallImageURL, maxLength: maxButtonURLLength, httpsOnly: true)
+
+        if largeImage != nil || smallImage != nil {
             let albumText = nowPlaying.album.isEmpty ? nowPlaying.title : nowPlaying.album
             activity.assets = DiscordActivity.Assets(
-                largeImage: imageURL,
-                largeText: fit(albumText, min: 2, max: maxTextLength),
-                largeURL: validURL(artwork.collectionViewURL, maxLength: maxURLTextLength)
+                largeImage: largeImage,
+                largeText: largeImage == nil ? nil : fit(albumText, min: 2, max: maxTextLength),
+                largeURL: largeImage == nil ? nil : validURL(artwork?.collectionViewURL, maxLength: maxURLTextLength),
+                smallImage: smallImage,
+                smallText: nil,
+                smallURL: nil
             )
         }
 
@@ -79,6 +118,26 @@ public enum ActivityBuilder {
         activity.buttons = buttons(for: nowPlaying, artwork: artwork, style: options.buttons)
 
         return activity
+    }
+
+    /// Expands `{title}`, `{artist}`, `{album}`, `{albumArtist}`, `{year}` and `{device}` placeholders.
+    public static func renderTemplate(_ template: String, nowPlaying: NowPlaying, airPlayDevice: String? = nil) -> String {
+        let albumArtist = nowPlaying.albumArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = albumArtist.isEmpty ? nowPlaying.artist : albumArtist
+        let device = airPlayDevice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let replacements: [(String, String)] = [
+            ("{title}", nowPlaying.title),
+            ("{artist}", nowPlaying.artist),
+            ("{albumArtist}", artist),
+            ("{album}", nowPlaying.album),
+            ("{year}", nowPlaying.year > 0 ? String(nowPlaying.year) : ""),
+            ("{device}", device),
+        ]
+        var result = template
+        for (token, value) in replacements {
+            result = result.replacingOccurrences(of: token, with: value)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func secondLine(for nowPlaying: NowPlaying, style: SecondLineStyle) -> String? {

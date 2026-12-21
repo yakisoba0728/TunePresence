@@ -7,23 +7,28 @@ TunePresence shows what you're listening to in Apple Music as Discord Rich Prese
 It's a 100% native SwiftUI app with no runtime dependencies — Discord IPC is spoken directly over the local Unix socket, and Apple Music is read through AppleScript.
 
 <p align="center">
-  <img src="docs/screenshots/popover-playing-dark.png" width="300" alt="Now playing popover">
-  <img src="docs/screenshots/popover-empty-dark.png" width="300" alt="Nothing playing popover">
+  <img src="docs/screenshots/popover-playing-dark.png" width="290" alt="Now playing popover">
+  <img src="docs/screenshots/popover-paused-dark.png" width="290" alt="Paused popover">
+  <img src="docs/screenshots/popover-empty-dark.png" width="290" alt="Nothing playing popover">
 </p>
 <p align="center">
-  <img src="docs/screenshots/settings-dark.png" width="400" alt="Settings window">
-  <img src="docs/screenshots/welcome.png" width="380" alt="Welcome window">
+  <img src="docs/screenshots/settings-general-dark.png" width="400" alt="General settings">
+  <img src="docs/screenshots/welcome.png" width="360" alt="Welcome window">
 </p>
 
 ## Features
 
-- 🎵 **Now Playing on Discord** — title, artist, album, and live playback progress.
-- 🖼 **Real album artwork** — resolved from the public iTunes Search API with strict title/artist/album/duration matching, or uploaded from Music.app for local tracks that aren't in the catalog.
-- 🎛 **Native menu bar UI** — a polished popover with blurred artwork backdrop, transport controls (previous / play-pause / next), and a live progress bar.
-- ⚙️ **Configurable** — Listening/Playing activity type, which line is the status name, second line format, link buttons (Apple Music / Spotify), keep-visible-while-paused, polling interval, and your own Discord application ID.
-- 🚀 **Launch at login** — via `SMAppService`.
-- 🌐 **English & 한국어** — follows the system language, or pick one in Settings.
-- 🔒 **Local-first** — track metadata goes only to your local Discord client. Network requests are limited to the iTunes Search API and (only when there is no catalog match) a temporary cover upload to litterbox.catbox.moe.
+- 🎵 **Now Playing on Discord** — title, artist, album, and live playback progress, with clickable title/artist/cover links.
+- 🖼 **Real album artwork** — resolved from the public iTunes Search API with strict title/artist/album/duration matching (US · JP · KR storefronts, selectable region), or uploaded from Music.app for local tracks that aren't in the catalog (litterbox or ImgBB).
+- 🎛 **Native menu bar panel** — blurred album-art backdrop, transport controls (previous / play-pause / next), and a progress bar you can **click or drag to seek**. When paused, the artwork dims with a frosted "Paused" badge.
+- 📺 **AirPlay aware** — shows the active AirPlay output (HomePod, Apple TV, …) in the panel and can append it to your Discord status.
+- 🎨 **Custom images & text templates** — override the large image (URL or Discord asset key), add a small badge image, or compose both text lines with `{title}`, `{artist}`, `{album}`, `{albumArtist}`, `{year}`, `{device}` placeholders.
+- 🧭 **Menu bar icon modes** — *Always show*, *Only while playing*, or *Hidden* (the app then lives in the Dock and shows its panel in a regular window). Reopening the app from Finder/Spotlight always brings the panel back.
+- ⚙️ **Configurable presence** — Listening/Playing activity type, which line is the bold status name, second-line format, link buttons (Apple Music / Spotify / both), keep-visible-while-paused, polling interval, and your own Discord application ID.
+- 🚀 **Launch at login** via `SMAppService`.
+- 🌐 **21 languages** — English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français, Deutsch, Português (Brasil), Italiano, Русский, Українська, Polski, Nederlands, Svenska, Türkçe, العربية (with right-to-left layout), हिन्दी, Bahasa Indonesia, Tiếng Việt, ไทย. A unit test keeps every translation complete.
+- 🩺 **Diagnostics** — one click copies connection state, options, and recent logs to the clipboard.
+- 🔒 **Local-first** — track metadata goes only to your local Discord client. Network requests are limited to the iTunes Search API and (only when there is no catalog match) a cover upload to your chosen image host.
 
 ## Requirements
 
@@ -55,12 +60,13 @@ Options: `--install`, `--run`, `--zip` (release archive).
 
 ## Settings
 
-| Section | What you can change |
+| Tab | What you can change |
 |---|---|
-| **Discord Presence** | Activity type (Listening / Playing), which line is the bold status name, second line (Artist • Album / Artist / Album), playback progress, keep showing while paused, link buttons |
-| **Artwork** | Catalog artwork matching, local artwork upload fallback |
-| **General** | Launch at login, polling interval, language (System / English / 한국어) |
-| **Advanced** | Discord Application ID, reconnect, clear caches |
+| **General** | Menu bar icon mode, launch at login, polling interval, language (System + 20 languages), quit |
+| **Presence** | Activity type (Listening / Playing), status name, second line, link buttons, progress bar, keep showing while paused, include AirPlay output, custom text templates |
+| **Artwork** | Catalog artwork matching, local artwork upload, catalog region, artwork host (litterbox / ImgBB + API key), large-image override, small badge image URL |
+| **Advanced** | Discord Application ID, reconnect, clear caches, copy diagnostics, live connection status |
+| **About** | Version, credits, license |
 
 ### Using your own Discord application
 
@@ -78,20 +84,25 @@ Music.app ──AppleScript──▶ MusicBridge ──▶ PresenceController �
   - `MusicBridge` — AppleScript bridge (metadata, artwork bytes, transport commands, automation permission probe) with timeouts.
   - `DiscordIPCClient` — Unix domain socket client for Discord IPC (handshake, `SET_ACTIVITY`, clear, ping/pong, reconnect).
   - `ITunesCatalog` — iTunes Search API matching with normalization, duration checks, storefront fallback (US/JP/KR), and a JSON cache.
-  - `LitterboxUploader` — temporary artwork hosting for unmatched local tracks.
-  - `ActivityBuilder` — pure translation from a track snapshot to a Discord activity payload.
+  - `LitterboxUploader` / `ImgBBUploader` — artwork hosting for unmatched local tracks (temporary 1-hour uploads or permanent ImgBB uploads with your own key).
+  - `ActivityBuilder` — pure translation from a track snapshot to a Discord activity payload (including custom text templates and image overrides).
   - `PresenceController` — the orchestrator: polls + reacts to `com.apple.Music.playerInfo`, dedupes updates, detects seeks, heartbeats, handles Discord lifecycle.
-- `TunePresence` — the SwiftUI app: `MenuBarExtra` popover, Settings window, first-launch welcome window, and the app icon drawn in code.
+- `TunePresenceL10n` — the localization tables for 21 languages (kept in its own target so tests can verify completeness).
+- `TunePresence` — the SwiftUI app: `MenuBarExtra` panel, tabbed Settings window, standalone "Now Playing" window, first-launch welcome window, diagnostics, and the app icon drawn in code.
 
 ## Development
 
 ```sh
 swift build                 # debug build
 swift test                  # unit tests (some live tests skip themselves when Music/Discord/network are unavailable)
-./scripts/build_app.sh      # release .app bundle in dist/
-swift scripts/draw_icon.swift Resources/icon-source.png
+./scripts/build_app.sh      # release .app bundle in dist/  (options: --install --run --zip)
+swift scripts/draw_icon.swift Resources/icon-source.png      # icon artwork (SF Symbol glyph + gradient)
 swift scripts/make_icon.swift Resources/icon-source.png Resources/AppIcon.icns
+.build/debug/TunePresence --snapshot /tmp/shots playing      # render UI snapshots offscreen (debug builds)
+.build/debug/TunePresence --show-window                      # open the standalone panel window (debug builds)
 ```
+
+A source-level feature comparison against 12 other open-source Apple Music → Discord RPC apps lives in [`docs/feature-comparison.md`](docs/feature-comparison.md).
 
 Tests that touch the live system (Discord IPC, Music.app, iTunes API) clean up after themselves; they never change your playback state. The live Discord IPC tests are opt-in because Discord throttles repeated handshakes:
 

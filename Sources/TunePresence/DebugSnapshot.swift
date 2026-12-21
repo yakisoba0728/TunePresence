@@ -3,6 +3,7 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 import TunePresenceCore
+import TunePresenceL10n
 
 // MARK: - Demo doubles (DEBUG only)
 
@@ -10,6 +11,7 @@ import TunePresenceCore
 final class DemoMusic: MusicControlling, @unchecked Sendable {
     var snapshot: NowPlaying?
     var artworkData: Data?
+    var airPlayDevices: [String] = []
 
     init(snapshot: NowPlaying?, artworkData: Data?) {
         self.snapshot = snapshot
@@ -19,6 +21,7 @@ final class DemoMusic: MusicControlling, @unchecked Sendable {
     func fetchNowPlaying() async -> NowPlaying? { snapshot }
     func fetchArtworkData() async -> Data? { artworkData }
     func send(_ command: PlaybackCommand) async {}
+    func fetchActiveAirPlayDevices() async -> [String] { airPlayDevices }
 }
 
 struct DemoCatalog: CatalogMatching {
@@ -112,7 +115,7 @@ enum SnapshotRenderer {
             )
             model.controller.start()
             try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying)
+            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
             try? await Task.sleep(for: .milliseconds(500))
             snapshot(PopoverView().environment(model), name: "popover-paused-dark.png", in: directory, appearance: .darkAqua)
             snapshot(PopoverView().environment(model), name: "popover-paused-light.png", in: directory, appearance: .aqua)
@@ -131,6 +134,98 @@ enum SnapshotRenderer {
             try? await Task.sleep(for: .milliseconds(500))
             snapshot(PopoverView().environment(model), name: "popover-empty-dark.png", in: directory, appearance: .darkAqua)
             snapshot(PopoverView().environment(model), name: "popover-empty-light.png", in: directory, appearance: .aqua)
+        case "settings":
+            let settings = AppSettings(defaults: defaults)
+            settings.hasCompletedOnboarding = true
+            let model = AppModel(
+                settings: settings,
+                music: DemoMusic(snapshot: playing, artworkData: cover),
+                catalog: DemoCatalog(result: artwork),
+                uploader: DemoUploader(),
+                discordClient: DemoDiscord(),
+                musicRunning: { true },
+                discordRunning: { true }
+            )
+            model.controller.start()
+            try? await Task.sleep(for: .milliseconds(900))
+            for tab in [SettingsTab.general, .presence, .artwork, .advanced, .about] {
+                snapshot(SettingsView(initialTab: tab).environment(model), name: "settings-\(tab.rawValue)-dark.png", in: directory, appearance: .darkAqua)
+            }
+            snapshot(SettingsView(initialTab: .general).environment(model), name: "settings-general-light.png", in: directory, appearance: .aqua)
+            snapshot(SettingsView(initialTab: .presence).environment(model), name: "settings-presence-light.png", in: directory, appearance: .aqua)
+        case "welcome":
+            let settings = AppSettings(defaults: defaults)
+            let model = AppModel(
+                settings: settings,
+                music: DemoMusic(snapshot: playing, artworkData: cover),
+                catalog: DemoCatalog(result: artwork),
+                uploader: DemoUploader(),
+                discordClient: DemoDiscord(),
+                musicRunning: { true },
+                discordRunning: { true }
+            )
+            snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome.png", in: directory, appearance: .darkAqua)
+        case _ where variant.hasPrefix("locale-"):
+            let code = String(variant.dropFirst("locale-".count))
+            if let language = AppLanguage(rawValue: code) {
+                let settings = AppSettings(defaults: UserDefaults(suiteName: "dev.tunepresence.snapshot.\(language.rawValue)") ?? defaults)
+                settings.language = language
+                settings.hasCompletedOnboarding = true
+                let model = AppModel(
+                    settings: settings,
+                    music: DemoMusic(snapshot: playing, artworkData: cover),
+                    catalog: DemoCatalog(result: artwork),
+                    uploader: DemoUploader(),
+                    discordClient: DemoDiscord(),
+                    musicRunning: { true },
+                    discordRunning: { true }
+                )
+                model.controller.start()
+                try? await Task.sleep(for: .milliseconds(900))
+                model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
+                try? await Task.sleep(for: .milliseconds(400))
+                snapshot(PopoverView().environment(model), name: "popover-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
+                snapshot(SettingsView(initialTab: .general).environment(model), name: "settings-general-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
+            }
+        case "locales":
+            for language in [AppLanguage.japanese, .german, .arabic, .french] {
+                let settings = AppSettings(defaults: UserDefaults(suiteName: "dev.tunepresence.snapshot.\(language.rawValue)") ?? defaults)
+                settings.language = language
+                settings.hasCompletedOnboarding = true
+                let model = AppModel(
+                    settings: settings,
+                    music: DemoMusic(snapshot: playing, artworkData: cover),
+                    catalog: DemoCatalog(result: artwork),
+                    uploader: DemoUploader(),
+                    discordClient: DemoDiscord(),
+                    musicRunning: { true },
+                    discordRunning: { true }
+                )
+                model.controller.start()
+                try? await Task.sleep(for: .milliseconds(900))
+                model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
+                try? await Task.sleep(for: .milliseconds(400))
+                snapshot(PopoverView().environment(model), name: "popover-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
+            }
+        case "airplay":
+            let settings = AppSettings(defaults: defaults)
+            settings.presence.mentionAirPlayDevice = true
+            let music = DemoMusic(snapshot: playing, artworkData: cover)
+            music.airPlayDevices = ["Living Room"]
+            let model = AppModel(
+                settings: settings,
+                music: music,
+                catalog: DemoCatalog(result: artwork),
+                uploader: DemoUploader(),
+                discordClient: DemoDiscord(),
+                musicRunning: { true },
+                discordRunning: { true }
+            )
+            model.controller.start()
+            try? await Task.sleep(for: .milliseconds(4400))
+            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
+            try? await Task.sleep(for: .milliseconds(400))
+            snapshot(PopoverView().environment(model), name: "popover-airplay-dark.png", in: directory, appearance: .darkAqua)
         default:
             let settings = AppSettings(defaults: defaults)
             settings.hasCompletedOnboarding = true
@@ -145,13 +240,11 @@ enum SnapshotRenderer {
             )
             model.controller.start()
             try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying)
+            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
             try? await Task.sleep(for: .milliseconds(500))
             snapshot(PopoverView().environment(model), name: "popover-playing-dark.png", in: directory, appearance: .darkAqua)
             snapshot(PopoverView().environment(model), name: "popover-playing-light.png", in: directory, appearance: .aqua)
-            snapshot(SettingsView().environment(model), name: "settings-dark.png", in: directory, appearance: .darkAqua)
-            snapshot(SettingsView().environment(model), name: "settings-light.png", in: directory, appearance: .aqua)
-            snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome.png", in: directory, appearance: .darkAqua)
+            snapshot(PopoverView(topInset: 24).environment(model), name: "window-playing-dark.png", in: directory, appearance: .darkAqua)
         }
     }
 
