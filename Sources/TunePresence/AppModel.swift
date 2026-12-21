@@ -1,8 +1,25 @@
 import AppKit
 import Observation
+import os
 import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
+
+/// Result of the most recent GitHub update check.
+enum UpdateState: Equatable {
+    case idle
+    case checking
+    case upToDate(latest: String)
+    case available(UpdateRelease)
+    case failed(String)
+}
+
+/// Progress of an in-app update installation.
+enum UpdateInstallPhase: Equatable {
+    case idle
+    case installing
+    case failed(String)
+}
 
 /// Thread-safe box the source coordinator can read from any thread.
 final class SourcePreferencesBox: @unchecked Sendable {
@@ -50,11 +67,22 @@ final class AppModel {
     /// True while the popover panel (or the standalone window) is on screen.
     var isPanelVisible = false
 
+    // Update checking (GitHub Releases).
+    var updateState: UpdateState = .idle
+    var updateInstallPhase: UpdateInstallPhase = .idle
+    var updateCommandCopiedAt: Date?
+
     /// Invoked by the app delegate to show the standalone "Now Playing" window.
     @ObservationIgnored var onShowMainWindow: (() -> Void)?
 
     @ObservationIgnored private let catalogForCache: any CatalogMatching
     @ObservationIgnored private let accessRequester: () async -> Bool
+    @ObservationIgnored private let updateChecker = UpdateChecker()
+    @ObservationIgnored private var lastUpdateCheckAt: Date?
+    @ObservationIgnored private var updateLoopTask: Task<Void, Never>?
+    @ObservationIgnored private let logger = Logger(subsystem: "dev.tunepresence.app", category: "updates")
+    /// How long a successful or failed automatic check is reused before asking GitHub again.
+    static let updateCheckInterval: TimeInterval = 6 * 3600
 
     init(
         settings: AppSettings? = nil,
@@ -222,6 +250,86 @@ final class AppModel {
 
     func quit() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: Updates (GitHub Releases)
+
+    /// Marketing version of the running build ("dev" for bare debug binaries).
+    var currentVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+    }
+
+    /// Whether a newer release is known to be available.
+    var updateAvailable: Bool {
+        if case .available = updateState { return true }
+        return false
+    }
+
+    /// Whether this copy is managed by Homebrew's cask.
+    var isHomebrewInstall: Bool { UpdateInstaller.isHomebrewInstall }
+
+    /// Starts the automatic update check (shortly after launch, then every few hours while enabled).
+    func startUpdateChecks() {
+        guard updateLoopTask == nil else { return }
+        updateLoopTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            while !Task.isCancelled {
+                guard let self else { break }
+                if self.settings.checkForUpdatesAutomatically {
+                    await self.checkForUpdates(force: false)
+                }
+                try? await Task.sleep(for: .seconds(Self.updateCheckInterval))
+            }
+        }
+    }
+
+    /// Asks GitHub for the latest release. Automatic checks reuse a recent result; `force` always asks.
+    func checkForUpdates(force: Bool) async {
+        if case .checking = updateState { return }
+        if !force, let last = lastUpdateCheckAt, Date().timeIntervalSince(last) < Self.updateCheckInterval {
+            return
+        }
+        updateState = .checking
+        lastUpdateCheckAt = Date()
+        let result = await updateChecker.check(currentVersion: currentVersion)
+        switch result {
+        case .upToDate(let current, let latest):
+            updateState = .upToDate(latest: latest)
+            logger.info("Update check: up to date (current \(current, privacy: .public), latest \(latest, privacy: .public))")
+        case .available(let release):
+            updateState = .available(release)
+            logger.info("Update check: \(release.version, privacy: .public) is available")
+        case .failed(let message):
+            updateState = .failed(message)
+            logger.error("Update check failed: \(message, privacy: .public)")
+        }
+    }
+
+    /// Downloads and installs the available update, then relaunches into it.
+    func installAvailableUpdate() async {
+        guard case .available(let release) = updateState, !isHomebrewInstall else { return }
+        guard updateInstallPhase != .installing else { return }
+        updateInstallPhase = .installing
+        do {
+            try await UpdateInstaller.install(release: release)
+            // `UpdateInstaller` relaunches the new copy and terminates this process shortly after.
+            updateInstallPhase = .idle
+        } catch {
+            updateInstallPhase = .failed(error.localizedDescription)
+            logger.error("Update install failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Copies the Homebrew upgrade command for cask-managed installs.
+    func copyHomebrewUpdateCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("brew upgrade --cask tunepresence", forType: .string)
+        let stamp = Date()
+        updateCommandCopiedAt = stamp
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.updateCommandCopiedAt == stamp { self?.updateCommandCopiedAt = nil }
+        }
     }
 
     // MARK: Diagnostics

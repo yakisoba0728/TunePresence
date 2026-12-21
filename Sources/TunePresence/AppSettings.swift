@@ -22,6 +22,7 @@ final class AppSettings {
         static let language = "language"
         static let onboarding = "hasCompletedOnboarding"
         static let menuBarMode = "menuBarIconMode"
+        static let autoUpdateCheck = "checkForUpdatesAutomatically"
     }
 
     private let defaults: UserDefaults
@@ -65,6 +66,14 @@ final class AppSettings {
         }
     }
 
+    /// Whether TunePresence checks GitHub Releases for a newer version at launch and periodically.
+    var checkForUpdatesAutomatically: Bool {
+        didSet {
+            guard checkForUpdatesAutomatically != oldValue else { return }
+            defaults.set(checkForUpdatesAutomatically, forKey: Keys.autoUpdateCheck)
+        }
+    }
+
     /// Mirrors `SMAppService.mainApp.status == .enabled`.
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String?
@@ -103,6 +112,11 @@ final class AppSettings {
 
         self.hasCompletedOnboarding = defaults.bool(forKey: Keys.onboarding)
         self.menuBarMode = MenuBarIconMode(rawValue: defaults.string(forKey: Keys.menuBarMode) ?? "") ?? .always
+        if defaults.object(forKey: Keys.autoUpdateCheck) == nil {
+            self.checkForUpdatesAutomatically = true
+        } else {
+            self.checkForUpdatesAutomatically = defaults.bool(forKey: Keys.autoUpdateCheck)
+        }
         self.launchAtLogin = loginItem.isEnabled
     }
 

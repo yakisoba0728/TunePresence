@@ -57,12 +57,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("TunePresence login item: \(state) (\(loginItem.mechanism))" + (failure.map { " — \($0)" } ?? ""))
             exit(failure == nil ? 0 : 1)
         }
+        // Automation helper: `TunePresence --install-update` downloads and installs the latest GitHub
+        // release into this bundle and relaunches it (meant to be run while the app is closed).
+        if CommandLine.arguments.contains("--install-update") {
+            Task { @MainActor in
+                let info = Bundle.main.infoDictionary
+                let current = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+                let result = await UpdateChecker().check(currentVersion: current)
+                guard case .available(let release) = result else {
+                    print("TunePresence is up to date (\(current)).")
+                    exit(0)
+                }
+                do {
+                    try await UpdateInstaller.install(release: release)
+                    print("TunePresence \(release.version) installed; relaunching.")
+                    exit(0)
+                } catch {
+                    print("Update failed: \(error.localizedDescription)")
+                    exit(1)
+                }
+            }
+            return
+        }
         let model = AppModel.shared
         model.onShowMainWindow = { [weak self] in self?.showMainWindow() }
         model.settings.onMenuBarModeChange = { [weak self] mode in self?.applyMenuBarMode(mode, initial: false) }
 
         applyMenuBarMode(model.settings.menuBarMode, initial: true)
         model.start()
+        model.startUpdateChecks()
 
         #if DEBUG
         if CommandLine.arguments.contains("--show-window") {

@@ -151,6 +151,14 @@ enum SnapshotRenderer {
             )
             model.controller.start()
             try? await Task.sleep(for: .milliseconds(900))
+            model.updateState = .available(UpdateRelease(
+                version: "1.5.0",
+                tagName: "v1.5.0",
+                releaseURL: URL(string: "https://github.com/yakisoba0728/TunePresence/releases/tag/v1.5.0")!,
+                downloadURL: URL(string: "https://github.com/yakisoba0728/TunePresence/releases/download/v1.5.0/TunePresence-1.5.0.zip")!,
+                notes: nil,
+                publishedAt: Date()
+            ))
             for tab in [SettingsTab.general, .sources, .presence, .artwork, .advanced, .about] {
                 snapshot(SettingsView(initialTab: tab).environment(model), name: "settings-\(tab.rawValue)-dark.png", in: directory, appearance: .darkAqua)
             }

@@ -90,6 +90,7 @@ TunePresence is local-first, but it isn't offline-only. This is everything that 
 - **Artwork hosts** — only when catalog matching finds nothing *and* "Upload local artwork" is on: the cover is uploaded to `litterbox.catbox.moe` (expires after an hour) or `imgbb.com` (your own API key, stored in the macOS Keychain and redacted from diagnostics). With *Animated album artwork* enabled, the album's ambient cover video from `music.apple.com` is converted to a GIF and uploaded to `imgbb.com` the same way.
 - **Artwork CDNs** — cover images are downloaded from `mzstatic.com`, `scdn.co` or the URL reported by the browser extension. Only public HTTPS URLs are fetched; loopback, private-network addresses and redirects to them are rejected.
 - **Browser extension** — reads the current track on the three supported sites and sends it only to `127.0.0.1:47391` on this Mac. The local endpoint requires a custom header and a loopback `Host` header, so web pages can't post to it.
+- **GitHub Releases API** — when update checks are enabled (the default), the app asks `api.github.com` for the latest release tag and compares it with its own version. No identifiers are sent; the request is a plain unauthenticated GET. Turn it off in *Settings → About → Updates*.
 - **Logs** — connection and status events go to the unified log; track titles and artists are logged as private.
 
 No account, telemetry or crash reporting.
@@ -126,6 +127,7 @@ Browser extension ──HTTP─▶ ExtensionBridge ─┘                       
   - `ActivityBuilder` — pure snapshot → Discord activity payload
   - `PresenceController` — adaptive polling, dedupe, seek detection, heartbeat, artwork resolution with expiry and retry
   - `AnimatedArtworkResolver` — opt-in animated covers: Apple Music ambient video → GIF (AVFoundation + ImageIO) → ImgBB
+  - `UpdateChecker` — GitHub Releases check with semantic version comparison
   - `SafeURL` / `SafeImageDownloader` / `HTTPBodyLimit` — public-HTTPS-only validation, redirect-checked downloads and bounded response sizes
 - `TunePresenceL10n` — 21 language tables, kept separate so tests can verify completeness
 - `TunePresence` — the SwiftUI app: menu bar panel, tabbed Settings, standalone Now Playing window, welcome window, diagnostics, Keychain and launch-at-login helpers
@@ -138,6 +140,16 @@ Browser extension ──HTTP─▶ ExtensionBridge ─┘                       
 English, 한국어, 日本語, 简体中文, 繁體中文, Español, Français, Deutsch, Português (Brasil), Italiano, Русский, Українська, Polski, Nederlands, Svenska, Türkçe, العربية (right-to-left), हिन्दी, Bahasa Indonesia, Tiếng Việt, ไทย.
 
 Translations are plain Swift dictionaries and a test keeps every language in sync with English — adding or improving a language is a great first contribution.
+
+## Updates
+
+TunePresence checks [GitHub Releases](https://github.com/yakisoba0728/TunePresence/releases) shortly after launch and every few hours (toggle under *Settings → About → Updates*).
+
+- **Available update**: the About tab shows the new version with a **Download & Install** button. It downloads the release zip from GitHub, checks that it contains the promised version, swaps it in for the running copy and relaunches — no browser needed. When a newer release exists, a small green dot appears on the settings gear in the panel.
+- **Installed with Homebrew**: the About tab shows `brew upgrade --cask tunepresence` with a copy button instead, so Homebrew stays in charge of the installed version.
+- **Scripted setups**: `TunePresence --install-update` performs the same download-and-replace from a terminal (with TunePresence closed).
+
+The check only reads the public release metadata; it never downloads anything unless you press the install button.
 
 ## Good to know
 

@@ -736,11 +736,12 @@ private struct AboutSettingsTab: View {
     @Environment(AppModel.self) private var model
 
     private var version: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.5.0"
     }
 
     var body: some View {
         let l10n = model.l10n
+        @Bindable var settings = model.settings
         SettingsPage {
             VStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage)
@@ -794,6 +795,8 @@ private struct AboutSettingsTab: View {
             }
             .buttonStyle(.plain)
 
+            updatesCard(l10n, settings: settings)
+
             VStack(spacing: 4) {
                 Text(l10n.t("settings.about.license"))
                     .font(.system(size: 11.5, weight: .medium))
@@ -804,6 +807,120 @@ private struct AboutSettingsTab: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 2)
+        }
+        .task {
+            // Refresh the update status when the About tab is opened (automatic checks are throttled).
+            await model.checkForUpdates(force: false)
+        }
+    }
+
+    // MARK: Updates
+
+    @ViewBuilder
+    private func updatesCard(_ l10n: L10n, settings: AppSettings) -> some View {
+        @Bindable var settings = settings
+        SettingsCard(title: l10n.t("settings.section.updates"), systemImage: "arrow.triangle.2.circlepath", tint: Theme.green) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TunePresence \(version)")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let status = updateStatus(l10n) {
+                        Text(status.text)
+                            .font(.system(size: 11.5, weight: status.emphasized ? .semibold : .regular))
+                            .foregroundStyle(status.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button {
+                    Task { await model.checkForUpdates(force: true) }
+                } label: {
+                    if model.updateState == .checking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(l10n.t("settings.update.check"))
+                    }
+                }
+                .controlSize(.small)
+                .disabled(model.updateState == .checking)
+            }
+
+            if case .available(let release) = model.updateState {
+                CardDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(String(format: l10n.t("settings.update.available"), release.version))
+                        .font(.system(size: 13, weight: .semibold))
+                    if model.isHomebrewInstall {
+                        HStack(spacing: 8) {
+                            Text("brew upgrade --cask tunepresence")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+                            Button(model.updateCommandCopiedAt != nil ? l10n.t("settings.update.copied") : l10n.t("settings.update.copyCommand")) {
+                                model.copyHomebrewUpdateCommand()
+                            }
+                            .controlSize(.small)
+                            Spacer(minLength: 0)
+                        }
+                        SettingsFootnote(text: l10n.t("settings.update.homebrew"))
+                    } else {
+                        HStack(spacing: 10) {
+                            Button {
+                                Task { await model.installAvailableUpdate() }
+                            } label: {
+                                if model.updateInstallPhase == .installing {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text(l10n.t("settings.update.installing"))
+                                    }
+                                } else {
+                                    Label(l10n.t("settings.update.install"), systemImage: "arrow.down.circle")
+                                }
+                            }
+                            .controlSize(.regular)
+                            .disabled(model.updateInstallPhase == .installing)
+
+                            Link(destination: release.releaseURL) {
+                                Label(l10n.t("settings.update.viewRelease"), systemImage: "arrow.up.right")
+                                    .font(.system(size: 12, weight: .medium))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                        }
+                        SettingsFootnote(text: l10n.t("settings.update.installFootnote"))
+                        if case .failed(let message) = model.updateInstallPhase {
+                            Text(message)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            CardDivider()
+            SettingsRow(label: l10n.t("settings.update.auto")) {
+                SettingsToggle(isOn: $settings.checkForUpdatesAutomatically)
+            }
+        }
+    }
+
+    private func updateStatus(_ l10n: L10n) -> (text: String, color: Color, emphasized: Bool)? {
+        switch model.updateState {
+        case .idle:
+            return nil
+        case .checking:
+            return (l10n.t("settings.update.checking"), .secondary, false)
+        case .upToDate:
+            return (l10n.t("settings.update.upToDate"), Theme.green, false)
+        case .available:
+            // The bold heading in the update section below already announces the new version.
+            return nil
+        case .failed(let message):
+            return (message.isEmpty ? l10n.t("settings.update.failed") : message, Theme.orange, false)
         }
     }
 }

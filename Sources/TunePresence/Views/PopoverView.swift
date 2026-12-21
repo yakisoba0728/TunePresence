@@ -89,7 +89,24 @@ struct PopoverView: View {
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
             }
+            .overlay(alignment: .topTrailing) {
+                if model.updateAvailable {
+                    Circle()
+                        .fill(Theme.green)
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2))
+                        .offset(x: -3, y: 3)
+                        .help(updateBadgeHelp)
+                }
+            }
         }
+    }
+
+    private var updateBadgeHelp: String {
+        if case .available(let release) = model.updateState {
+            return String(format: l10n.t("settings.update.availableBadge"), release.version)
+        }
+        return ""
     }
 
     private var connectionHelp: String {
