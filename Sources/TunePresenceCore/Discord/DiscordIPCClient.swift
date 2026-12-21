@@ -85,14 +85,18 @@ public struct DiscordIPCFrame: Equatable, Sendable {
 /// 3. `disconnect()` closes the socket. Any I/O failure, timeout or `CLOSE` frame resets the
 ///    client to disconnected and throws; callers should reconnect on their next tick.
 public actor DiscordIPCClient {
-    /// Time budget for a whole handshake or `SET_ACTIVITY` round trip.
-    public static let defaultOperationTimeout: TimeInterval = 5
+    /// Time budget for the handshake (`connect()`): waiting for `READY` can occasionally take
+    /// several seconds when Discord is busy or briefly throttling new IPC connections.
+    public static let defaultHandshakeTimeout: TimeInterval = 10
+    /// Time budget for a `SET_ACTIVITY` round trip (local IPC replies normally arrive in milliseconds).
+    public static let defaultActivityTimeout: TimeInterval = 5
 
     private let clientID: String
     private let socketDirectory: URL?
     private let environment: [String: String]
     private let homeDirectory: String
-    private let operationTimeout: TimeInterval
+    private let handshakeTimeout: TimeInterval
+    private let activityTimeout: TimeInterval
 
     private var fd: Int32 = -1
     private var connected = false
@@ -105,7 +109,8 @@ public actor DiscordIPCClient {
             socketDirectory: socketDirectory,
             environment: ProcessInfo.processInfo.environment,
             homeDirectory: NSHomeDirectory(),
-            operationTimeout: DiscordIPCClient.defaultOperationTimeout
+            handshakeTimeout: DiscordIPCClient.defaultHandshakeTimeout,
+            activityTimeout: DiscordIPCClient.defaultActivityTimeout
         )
     }
 
@@ -116,13 +121,15 @@ public actor DiscordIPCClient {
         socketDirectory: URL?,
         environment: [String: String],
         homeDirectory: String,
-        operationTimeout: TimeInterval = DiscordIPCClient.defaultOperationTimeout
+        handshakeTimeout: TimeInterval = DiscordIPCClient.defaultHandshakeTimeout,
+        activityTimeout: TimeInterval = DiscordIPCClient.defaultActivityTimeout
     ) {
         self.clientID = clientID
         self.socketDirectory = socketDirectory
         self.environment = environment
         self.homeDirectory = homeDirectory
-        self.operationTimeout = operationTimeout
+        self.handshakeTimeout = handshakeTimeout
+        self.activityTimeout = activityTimeout
     }
 
     // MARK: - Public API
@@ -188,7 +195,7 @@ public actor DiscordIPCClient {
         guard let newFD = openedFD else { throw DiscordIPCError.discordNotRunning }
         fd = newFD
 
-        let deadline = Date().addingTimeInterval(operationTimeout)
+        let deadline = Date().addingTimeInterval(handshakeTimeout)
         do {
             let handshakePayload = try JSONSerialization.data(
                 withJSONObject: ["v": 1, "client_id": clientID],
@@ -248,7 +255,7 @@ public actor DiscordIPCClient {
             throw DiscordIPCError.protocolError("Could not encode activity: \(error.localizedDescription)")
         }
 
-        let deadline = Date().addingTimeInterval(operationTimeout)
+        let deadline = Date().addingTimeInterval(activityTimeout)
         do {
             try writeFrame(DiscordIPCFrame(opcode: .frame, payload: payload), deadline: deadline)
 
@@ -289,7 +296,7 @@ public actor DiscordIPCClient {
         }
     }
 
-    /// Closes the socket and resets all state. Never throws.
+    /// Sends a best-effort CLOSE frame, closes the socket and resets all state. Never throws.
     public func disconnect() async {
         resetConnection()
     }
@@ -411,6 +418,14 @@ public actor DiscordIPCClient {
 
     private func resetConnection() {
         if fd >= 0 {
+            if connected {
+                // Best-effort CLOSE frame so Discord can release the session immediately.
+                // Non-blocking and error-ignoring: the socket may already be dead.
+                var frame = DiscordIPCFrame(opcode: .close).encoded()
+                _ = frame.withUnsafeMutableBytes { raw in
+                    send(fd, raw.baseAddress, raw.count, MSG_DONTWAIT)
+                }
+            }
             close(fd)
             fd = -1
         }
@@ -449,7 +464,7 @@ public actor DiscordIPCClient {
         setsockopt(newFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
 
         // Belt-and-braces socket timeouts; the poll-based deadline below is the primary mechanism.
-        var timeout = timeval(tv_sec: Int(defaultOperationTimeout), tv_usec: 0)
+        var timeout = timeval(tv_sec: Int(max(Self.defaultHandshakeTimeout, Self.defaultActivityTimeout)), tv_usec: 0)
         setsockopt(newFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(newFD, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 

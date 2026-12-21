@@ -79,11 +79,11 @@ public final class PresenceController {
     }
 
     /// Minimum interval between reconnect attempts when Discord is not reachable.
-    private let reconnectCooldown: TimeInterval = 3.0
+    private let reconnectCooldown: TimeInterval = 4.0
     /// How often the same activity is re-sent while a track keeps playing.
     private let heartbeatInterval: TimeInterval = 10.0
     /// How long a single sync pass waits for artwork before publishing without it.
-    private let artworkWaitSeconds: Double = 0.8
+    private let artworkWaitSeconds: Double = 1.1
 
     // MARK: Init
 

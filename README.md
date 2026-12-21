@@ -6,6 +6,15 @@ TunePresence shows what you're listening to in Apple Music as Discord Rich Prese
 
 It's a 100% native SwiftUI app with no runtime dependencies — Discord IPC is spoken directly over the local Unix socket, and Apple Music is read through AppleScript.
 
+<p align="center">
+  <img src="docs/screenshots/popover-playing-dark.png" width="300" alt="Now playing popover">
+  <img src="docs/screenshots/popover-empty-dark.png" width="300" alt="Nothing playing popover">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-dark.png" width="400" alt="Settings window">
+  <img src="docs/screenshots/welcome.png" width="380" alt="Welcome window">
+</p>
+
 ## Features
 
 - 🎵 **Now Playing on Discord** — title, artist, album, and live playback progress.
@@ -84,7 +93,11 @@ swift scripts/draw_icon.swift Resources/icon-source.png
 swift scripts/make_icon.swift Resources/icon-source.png Resources/AppIcon.icns
 ```
 
-Tests that touch the live system (Discord IPC, Music.app, iTunes API) clean up after themselves; they never change your playback state.
+Tests that touch the live system (Discord IPC, Music.app, iTunes API) clean up after themselves; they never change your playback state. The live Discord IPC tests are opt-in because Discord throttles repeated handshakes:
+
+```sh
+TUNEPRESENCE_LIVE_DISCORD_TESTS=1 swift test --filter DiscordIPCClientTestsLiveIntegration
+```
 
 ## Credits & prior art
 

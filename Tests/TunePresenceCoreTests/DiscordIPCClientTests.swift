@@ -151,14 +151,26 @@ private final class FakeDiscordServer: @unchecked Sendable {
         }
     }
 
-    /// Blocking read used to check whether the client closed a socket (returns `true` on EOF / reset).
+    /// Drains whatever the client still sends (e.g. its best-effort CLOSE frame) until EOF/reset.
+    /// Returns `true` if the peer closed the connection within the timeout.
     func waitForPeerClose(fd: Int32) -> Bool {
-        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        let result = poll(&descriptor, 1, 2000)
-        guard result > 0 else { return false }
-        var byte: UInt8 = 0
-        let received = recv(fd, &byte, 1, 0)
-        return received <= 0
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let remainingMs = Int32(max(deadline.timeIntervalSinceNow * 1000.0, 1.0))
+            let result = poll(&descriptor, 1, remainingMs)
+            if result <= 0 { return false }
+            var buffer = [UInt8](repeating: 0, count: 64)
+            let received = recv(fd, &buffer, buffer.count, 0)
+            if received == 0 { return true }
+            if received < 0 {
+                let code = errno
+                if code == EINTR || code == EAGAIN || code == EWOULDBLOCK { continue }
+                return true // ECONNRESET and friends
+            }
+            // Discard bytes (the CLOSE frame) and keep draining until EOF.
+        }
+        return false
     }
 
     // MARK: Scripted protocol steps
@@ -512,7 +524,8 @@ final class DiscordIPCClientTestsFakeServer: XCTestCase {
             socketDirectory: server.directory,
             environment: ["TMPDIR": emptyFallback.path],
             homeDirectory: emptyFallback.path,
-            operationTimeout: operationTimeout
+            handshakeTimeout: operationTimeout,
+            activityTimeout: operationTimeout
         )
     }
 
@@ -549,7 +562,8 @@ final class DiscordIPCClientTestsFakeServer: XCTestCase {
             socketDirectory: scratch,
             environment: ["TMPDIR": scratch.path],
             homeDirectory: scratch.path,
-            operationTimeout: 1
+            handshakeTimeout: 1,
+            activityTimeout: 1
         )
         do {
             _ = try await client.connect()
@@ -901,6 +915,11 @@ final class DiscordIPCClientTestsFakeServer: XCTestCase {
             try server.acceptClient()
             _ = try server.readHandshake()
             try server.writeFrame(try FakeDiscordServer.readyFrame())
+            // disconnect() first sends a best-effort CLOSE frame (op 2, empty payload)...
+            let goodbye = try server.readFrame()
+            XCTAssertEqual(goodbye.opcode, DiscordIPCOpcode.close.rawValue)
+            XCTAssertEqual(goodbye.payload, Data())
+            // ...then closes the socket.
             peerClosed.set(SimpleBox(value: server.waitForPeerClose(fd: server.clientFD)))
         }
 
@@ -955,10 +974,25 @@ private struct SimpleBox<T: Equatable>: Error, Equatable {
 }
 
 // MARK: - Live integration test against the real Discord desktop app
+//
+// These tests talk to the user's real Discord desktop app and briefly change their presence.
+// They are OPT-IN so normal `swift test` runs never touch Discord and never flake on Discord's
+// throttling of repeated handshakes for the same client ID. To run them:
+//
+//     TUNEPRESENCE_LIVE_DISCORD_TESTS=1 swift test --filter DiscordIPCClientTestsLiveIntegration
+//
+// They are also skipped automatically when no Discord IPC socket exists.
 
 final class DiscordIPCClientTestsLiveIntegration: XCTestCase {
     /// Public Discord application ID known to handshake successfully on this machine.
     private static let liveClientID = "773825528921849856"
+
+    /// Set `TUNEPRESENCE_LIVE_DISCORD_TESTS=1` in the environment to enable the live tests.
+    private static func requireLiveTestsOptIn() throws {
+        guard ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_DISCORD_TESTS"] == "1" else {
+            throw XCTSkip("Live Discord tests are opt-in; set TUNEPRESENCE_LIVE_DISCORD_TESTS=1 to run them against the real Discord desktop app.")
+        }
+    }
 
     private func liveSocketPath() -> String? {
         let candidates = DiscordIPCClient.socketPaths(clientID: Self.liveClientID)
@@ -966,19 +1000,47 @@ final class DiscordIPCClientTestsLiveIntegration: XCTestCase {
     }
 
     func testLiveConnectSetActivityAndClear() async throws {
+        try Self.requireLiveTestsOptIn()
         guard let socketPath = liveSocketPath() else {
             throw XCTSkip("Discord IPC socket not found; skipping live integration test.")
         }
         print("[LiveIntegration] Using live socket: \(socketPath)")
 
-        let client = DiscordIPCClient(clientID: Self.liveClientID)
+        // Discord throttles rapid repeat handshakes per client ID (an immediate reconnect can stall
+        // for 15-25s before READY arrives), so the live test uses a patient handshake budget and one
+        // retry on timeout instead of the 10s default.
+        let client = DiscordIPCClient(
+            clientID: Self.liveClientID,
+            socketDirectory: nil,
+            environment: ProcessInfo.processInfo.environment,
+            homeDirectory: NSHomeDirectory(),
+            handshakeTimeout: 20,
+            activityTimeout: 10
+        )
         // Always leave the user's real Discord presence clean, even if an assertion throws below.
         addTeardownBlock {
             try? await client.setActivity(nil)
             await client.disconnect()
         }
 
-        let user = try await client.connect()
+        let connectStart = Date()
+        var handshakeUser: DiscordUser?
+        for attempt in 1...2 {
+            do {
+                handshakeUser = try await client.connect()
+                break
+            } catch let error as DiscordIPCError {
+                if case .timeout = error, attempt < 2 {
+                    print("[LiveIntegration] Handshake attempt \(attempt) timed out (Discord may be throttling new connections); retrying once...")
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    continue
+                }
+                throw error
+            }
+        }
+        print(String(format: "[LiveIntegration] Handshake completed in %.2fs", Date().timeIntervalSince(connectStart)))
+
+        let user = handshakeUser
         let connected = await client.isConnected
         XCTAssertTrue(connected, "Expected isConnected after a successful handshake")
         let readyUser = try XCTUnwrap(user, "Expected the READY frame to contain a Discord user")
@@ -1010,6 +1072,7 @@ final class DiscordIPCClientTestsLiveIntegration: XCTestCase {
     }
 
     func testLiveInvalidButNumericClientIDIsRejectedByDiscord() async throws {
+        try Self.requireLiveTestsOptIn()
         guard liveSocketPath() != nil else {
             throw XCTSkip("Discord IPC socket not found; skipping live integration test.")
         }
