@@ -141,7 +141,7 @@ Translations are plain Swift dictionaries and a test keeps every language in syn
 
 ## Good to know
 
-- **Launch at login** uses `SMAppService` (it appears in System Settings → General → Login Items). If macOS refuses to register the app — for example when running an unsigned build from a non-standard location — TunePresence falls back to a per-user LaunchAgent. From a terminal you can toggle it with `TunePresence --set-login-item on|off`.
+- **Launch at login** uses `SMAppService` (it appears in System Settings → General → Login Items). If macOS refuses to register the app — for example when running an unsigned build from a non-standard location — TunePresence falls back to a per-user LaunchAgent. For scripted setups, `TunePresence --set-login-item on|off` toggles it from a terminal (quit TunePresence first, since macOS does not start a second instance of the same app).
 - **Animated album artwork** is opt-in (*Settings → Artwork*). It needs an ImgBB API key; TunePresence fetches the album's ambient video from `music.apple.com`, converts the first few seconds to a GIF with AVFoundation/ImageIO and hosts it on ImgBB. Nothing external (no `ffmpeg`) is required, and any failure keeps the static cover.
 - **AirPlay**: the AirPlay chip in the panel is an output picker for the Mac and every Apple TV / HomePod Music can see. Playback started on a HomePod or Apple TV on its own isn't visible to the Mac; the options for that are sketched in [`docs/design/remote-playback.md`](docs/design/remote-playback.md).
 - **Browser extension listener** can be switched off in *Settings → Sources* if you never use web players.
