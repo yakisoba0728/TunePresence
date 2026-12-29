@@ -27,18 +27,28 @@ swift test                  # unit tests
 ./scripts/build_app.sh      # release app bundle in dist/ (options: --install --run --zip)
 ```
 
-Useful while working on the UI:
+### Offline checks
 
 ```sh
-.build/debug/TunePresence --snapshot /tmp/shots playing   # render the panel, settings and welcome window offscreen
-.build/debug/TunePresence --show-window                   # open the standalone Now Playing window
+node --test Tests/ExtensionTests/*.test.js
+./scripts/render_snapshots.sh               # 63 PNGs and native player checks
+./scripts/package_connector.sh              # dist/TunePresence-Connector.tar.gz
+.build/debug/TunePresence --snapshot /tmp/shots locale-ko
+.build/debug/TunePresence --snapshot /tmp/shots player-checks
+.build/debug/TunePresence --show-window
 ```
 
-`--snapshot` accepts `playing`, `blue`, `youtube`, `paused`, `empty`, `airplay`, `settings`, `welcome`, `locale-<code>` and `help`. It writes PNGs into the folder you pass, so you can check a design change without launching the app.
+The snapshot command uses isolated preferences, a synthetic track and fake services. Choose `playing`, `blue`, `spotify`, `youtube`, `paused`, `empty`, `private`, `airplay`, `settings`, `welcome` or `locale-<code>`. The `player-checks` variant needs a macOS window session and verifies shortcuts, seek, read-only playback and hide/reopen behaviour without pressing global keys. The separate `--show-window` command launches the real app.
 
-Some tests talk to the real Music app, the real Discord socket or the iTunes API. They skip themselves or degrade gracefully when those aren't available; the live Discord handshake test is opt-in:
+To measure the running release build, use `python3 scripts/measure_usage.py --seconds 120`. Record the player, playback state and window visibility with each run. Include several comparable runs when changing timers, caching or transport logic.
+
+### Optional integrations
+
+By default, Swift tests use fakes and local loopback fixtures. Only opt in on a development machine. The music tests read current playback, network tests contact external services, and the Discord tests can affect a real account's activity.
 
 ```sh
+TUNEPRESENCE_LIVE_MUSIC_TESTS=1 swift test --filter 'MusicBridgeTests|MediaRemoteBridgeTests'
+TUNEPRESENCE_LIVE_NETWORK_TESTS=1 swift test --filter testLiveGitHubReleaseCheck
 TUNEPRESENCE_LIVE_DISCORD_TESTS=1 swift test --filter DiscordIPCClientTestsLiveIntegration
 ```
 
@@ -50,8 +60,10 @@ Sources/
   TunePresenceL10n/      localization tables + lookup
   TunePresence/          SwiftUI app (views, app model, windows, debug snapshots)
 Tests/
+  TunePresenceAppTests/  setup, preferences, player visibility and cover cache tests
   TunePresenceCoreTests/ unit tests for the core
   TunePresenceL10nTests/ translation completeness tests
+  ExtensionTests/        Node tests for browser events, heartbeats and tab ownership
 extension/               Manifest V3 browser extension (vanilla JS, no build step)
 docs/                    screenshots, audits, contributor guides
 scripts/                 build_app.sh, icon drawing scripts
@@ -75,7 +87,7 @@ Resources/               Info.plist, AppIcon.icns
 3. For UI changes, include a `--snapshot` image in the pull request description.
 4. Keep the pull request description short: what changed, why, and how you tested it.
 
-CI runs the test suite, validates the extension scripts and builds the app bundle on every push and pull request. A maintainer will review as soon as possible — friendly ping if a week goes by without an answer.
+CI runs Swift and Node tests, builds the app and connector, checks the hosted player and validates UI snapshots on pull requests and pushes to main. A maintainer will review as soon as possible — friendly ping if a week goes by without an answer.
 
 ## Adding a language
 
@@ -87,4 +99,4 @@ See [docs/contributing/adding-a-player.md](docs/contributing/adding-a-player.md)
 
 ## Releases
 
-Maintainers tag releases (`vX.Y.Z`). Pushing a tag runs the Release workflow, which tests, builds `TunePresence-<version>.zip` and attaches it to a GitHub release. Update `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist` in the same commit that bumps the version.
+Update both bundle version fields in `Resources/Info.plist`. After CI passes on the merged commit, push its matching `vX.Y.Z` tag. Release checks the tag against the bundle version and publishes `TunePresence-<version>.zip`, `TunePresence-Connector.tar.gz` and `SHA256SUMS`. Keep the connector in a separate tar archive because older app versions select the first ZIP. Confirm the tap's version and SHA-256 against the published app archive before upgrading the cask.

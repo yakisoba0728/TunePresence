@@ -8,6 +8,8 @@ Optional browser extension for [TunePresence](../README.md). It reports what is 
 
 ## Install
 
+Download [TunePresence-Connector.tar.gz](https://github.com/yakisoba0728/TunePresence/releases/latest/download/TunePresence-Connector.tar.gz) from the latest release and extract its `extension/` folder to a permanent location. You can also use this folder from a local checkout. To update, replace the files in that location, reload the extension and refresh the music tabs. Homebrew updates the Mac app separately.
+
 1. Start TunePresence and open **Settings → Sources**. The **Browser extension** card should read *Listening on 127.0.0.1:47391*. Make sure the matching toggles under **Music Sources** are on: **YouTube Music**, **Spotify**, **Tidal**.
 2. Open your browser's extensions page: `chrome://extensions`, `edge://extensions`, `brave://extensions` or `arc://extensions`.
 3. Turn on **Developer mode**.
