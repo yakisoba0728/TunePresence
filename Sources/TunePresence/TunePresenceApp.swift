@@ -45,38 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if SnapshotRenderer.runIfRequested() { return }
         #endif
-        // Automation helper: `TunePresence --set-login-item on|off` updates the login item and exits.
-        // Handy for dotfiles and scripted setups.
-        if let index = CommandLine.arguments.firstIndex(of: "--set-login-item"),
-           index + 1 < CommandLine.arguments.count {
-            let requested = CommandLine.arguments[index + 1].lowercased()
-            let enable = ["on", "enable", "enabled", "true", "1", "yes"].contains(requested)
-            let loginItem = LaunchAtLogin()
-            let failure = loginItem.setEnabled(enable)
-            let state = loginItem.isEnabled ? "enabled" : "disabled"
-            print("TunePresence login item: \(state) (\(loginItem.mechanism))" + (failure.map { " — \($0)" } ?? ""))
-            exit(failure == nil ? 0 : 1)
-        }
-        // Automation helper: `TunePresence --install-update` downloads and installs the latest GitHub
-        // release into this bundle and relaunches it (meant to be run while the app is closed).
-        if CommandLine.arguments.contains("--install-update") {
-            Task { @MainActor in
-                let info = Bundle.main.infoDictionary
-                let current = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
-                let result = await UpdateChecker().check(currentVersion: current)
-                guard case .available(let release) = result else {
-                    print("TunePresence is up to date (\(current)).")
-                    exit(0)
-                }
-                do {
-                    try await UpdateInstaller.install(release: release)
-                    print("TunePresence \(release.version) installed; relaunching.")
-                    exit(0)
-                } catch {
-                    print("Update failed: \(error.localizedDescription)")
-                    exit(1)
-                }
-            }
+        if let command = AutomationRequest.parse(Array(CommandLine.arguments.dropFirst())) {
+            Self.runAutomation(command)
             return
         }
         let model = AppModel.shared
@@ -96,6 +66,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !model.settings.hasCompletedOnboarding {
             presentWelcome(model)
         }
+    }
+
+    @MainActor
+    private static func runAutomation(_ command: AutomationRequest) {
+        switch command {
+        case .invalidUsage:
+            failAutomation("Usage: TunePresence --set-login-item on|off  OR  TunePresence --install-update", code: 64)
+        case .setLoginItem(let enable):
+            let loginItem = LaunchAtLogin()
+            if let failure = loginItem.setEnabled(enable) {
+                failAutomation("Login item change failed: \(failure)")
+            }
+            let state = loginItem.isEnabled ? "enabled" : "disabled"
+            print("TunePresence login item: \(state) (\(loginItem.mechanism))")
+            exit(0)
+        case .installUpdate:
+            guard !UpdateInstaller.isHomebrewInstall else {
+                failAutomation(UpdateInstallError.homebrewManaged.localizedDescription)
+            }
+            guard let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  Bundle.main.bundleURL.pathExtension == "app" else {
+                failAutomation("Run --install-update from an installed TunePresence.app bundle.")
+            }
+            Task { @MainActor in
+                switch await UpdateChecker().check(currentVersion: current) {
+                case .upToDate:
+                    print("TunePresence is up to date (\(current)).")
+                    exit(0)
+                case .failed(let message):
+                    failAutomation("Update check failed: \(message)")
+                case .available(let release):
+                    do {
+                        try await UpdateInstaller.install(release: release)
+                        print("TunePresence \(release.version) installed and relaunched.")
+                        exit(0)
+                    } catch {
+                        failAutomation(error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func failAutomation(_ message: String, code: Int32 = 1) -> Never {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        exit(code)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
