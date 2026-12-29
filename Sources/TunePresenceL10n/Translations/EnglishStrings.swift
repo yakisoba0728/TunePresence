@@ -124,6 +124,11 @@ enum EnglishStrings {
 
         // General
         "settings.section.general": "General",
+        "settings.apply": "Apply",
+        "settings.clientID.invalid": "Enter an application ID using digits only.",
+        "settings.shortcuts": "Player shortcuts",
+        "settings.spaceKey": "Space",
+        "settings.refresh.footnote": "The app checks less often when playback is idle or the player is hidden.",
         "settings.menuBar": "Menu bar icon",
         "settings.menubar.always": "Always show",
         "settings.menubar.whilePlaying": "Only while playing",

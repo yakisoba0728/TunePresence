@@ -126,6 +126,11 @@ enum SpanishStrings {
 
         // General
         "settings.section.general": "General",
+        "settings.apply": "Aplicar",
+        "settings.clientID.invalid": "El ID de la aplicación solo puede contener dígitos.",
+        "settings.shortcuts": "Atajos del reproductor",
+        "settings.spaceKey": "Espacio",
+        "settings.refresh.footnote": "La app comprueba los cambios con menos frecuencia cuando no suena música o el reproductor está oculto.",
         "settings.menuBar": "Icono de la barra de menús",
         "settings.menubar.always": "Mostrar siempre",
         "settings.menubar.whilePlaying": "Solo al reproducir",
@@ -317,6 +322,11 @@ enum FrenchStrings {
 
         // General
         "settings.section.general": "Général",
+        "settings.apply": "Appliquer",
+        "settings.clientID.invalid": "L’identifiant de l’application ne doit contenir que des chiffres.",
+        "settings.shortcuts": "Raccourcis du lecteur",
+        "settings.spaceKey": "Espace",
+        "settings.refresh.footnote": "Les vérifications sont moins fréquentes quand la lecture est à l’arrêt ou le lecteur est masqué.",
         "settings.menuBar": "Icône de la barre des menus",
         "settings.menubar.always": "Toujours afficher",
         "settings.menubar.whilePlaying": "Uniquement pendant la lecture",
@@ -508,6 +518,11 @@ enum GermanStrings {
 
         // General
         "settings.section.general": "Allgemein",
+        "settings.apply": "Anwenden",
+        "settings.clientID.invalid": "Die Anwendungs-ID darf nur Ziffern enthalten.",
+        "settings.shortcuts": "Tastenkürzel im Player",
+        "settings.spaceKey": "Leertaste",
+        "settings.refresh.footnote": "Bei gestoppter Musik oder ausgeblendetem Player prüft die App seltener auf Änderungen.",
         "settings.menuBar": "Menüleisten-Symbol",
         "settings.menubar.always": "Immer anzeigen",
         "settings.menubar.whilePlaying": "Nur bei Wiedergabe",
@@ -699,6 +714,11 @@ enum PortugueseBrazilStrings {
 
         // General
         "settings.section.general": "Geral",
+        "settings.apply": "Aplicar",
+        "settings.clientID.invalid": "O ID do aplicativo deve conter apenas números.",
+        "settings.shortcuts": "Atalhos do reprodutor",
+        "settings.spaceKey": "Espaço",
+        "settings.refresh.footnote": "O app verifica com menos frequência quando a música está parada ou o reprodutor está oculto.",
         "settings.menuBar": "Ícone da barra de menus",
         "settings.menubar.always": "Mostrar sempre",
         "settings.menubar.whilePlaying": "Somente durante a reprodução",
@@ -890,6 +910,11 @@ enum ItalianStrings {
 
         // General
         "settings.section.general": "Generale",
+        "settings.apply": "Applica",
+        "settings.clientID.invalid": "L’ID dell’applicazione deve contenere solo cifre.",
+        "settings.shortcuts": "Scorciatoie del lettore",
+        "settings.spaceKey": "Spazio",
+        "settings.refresh.footnote": "L’app controlla meno spesso quando la musica è ferma o il lettore è nascosto.",
         "settings.menuBar": "Icona nella barra dei menu",
         "settings.menubar.always": "Mostra sempre",
         "settings.menubar.whilePlaying": "Solo durante la riproduzione",
@@ -1081,6 +1106,11 @@ enum DutchStrings {
 
         // General
         "settings.section.general": "Algemeen",
+        "settings.apply": "Toepassen",
+        "settings.clientID.invalid": "Voer een app-ID met alleen cijfers in.",
+        "settings.shortcuts": "Sneltoetsen voor de speler",
+        "settings.spaceKey": "Spatie",
+        "settings.refresh.footnote": "De app controleert minder vaak als er geen muziek speelt of de speler verborgen is.",
         "settings.menuBar": "Pictogram in de menubalk",
         "settings.menubar.always": "Altijd tonen",
         "settings.menubar.whilePlaying": "Alleen tijdens afspelen",
