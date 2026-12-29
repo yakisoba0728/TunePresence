@@ -389,16 +389,6 @@ final class MusicBridgeTests: XCTestCase {
 
     // MARK: - Execution engine (no Music involved)
 
-
-    /// NSAppleScript `delay` scripts rely on a run loop on the worker thread and throw
-    /// NSInternalInconsistencyException on headless CI runners (macOS 15), so those timing tests
-    /// are skipped there. They run locally and on any interactive Mac.
-    private func skipDelayScriptTestsOnCI() throws {
-        if ProcessInfo.processInfo.environment["CI"] != nil {
-            throw XCTSkip("AppleScript delay scripts are unstable on headless CI runners")
-        }
-    }
-
     func testRunScriptReturnsStringResult() async {
         let bridge = MusicBridge()
         let outcome = await bridge.runScriptReturningString("return \"hello\"", timeout: 3)
@@ -427,22 +417,20 @@ final class MusicBridgeTests: XCTestCase {
         XCTAssertTrue(message.contains("boom"), "unexpected message: \(message)")
     }
 
-    func testTimeoutReturnsPromptlyAndGateKeepsWorking() async throws {
-        try skipDelayScriptTestsOnCI()
-        let bridge = MusicBridge()
+    func testTimeoutReturnsPromptlyAndGateKeepsWorking() async {
+        let runner = AppleScriptRunner(label: "test")
 
         let started = Date()
-        let first = await bridge.runScriptReturningString("delay 3\nreturn \"too late\"", timeout: 0.25)
+        let first = await runner.readString("return \"too late\"", timeout: 0.25, parseDelay: 3)
         let firstElapsed = Date().timeIntervalSince(started)
         guard case .timedOut = first else {
             return XCTFail("Expected .timedOut, got \(first)")
         }
         XCTAssertLessThan(firstElapsed, 2.0, "timeout should return promptly, took \(firstElapsed)s")
 
-        // The abandoned `delay 3` script is still sleeping on a worker thread; the gate must
-        // already be free for the next caller.
+        // The next caller must make progress while the timed-out worker is still asleep.
         let secondStarted = Date()
-        let second = await bridge.runScriptReturningString("return \"still alive\"", timeout: 3)
+        let second = await runner.readString("return \"still alive\"", timeout: 3)
         let secondElapsed = Date().timeIntervalSince(secondStarted)
         guard case .value(let text) = second else {
             return XCTFail("Expected .value after a timeout, got \(second)")
@@ -451,64 +439,61 @@ final class MusicBridgeTests: XCTestCase {
         XCTAssertLessThan(secondElapsed, 2.0, "next script should not wait for the abandoned one, took \(secondElapsed)s")
     }
 
-    func testLateResultFromTimedOutScriptIsIgnored() async throws {
-        try skipDelayScriptTestsOnCI()
-        let bridge = MusicBridge()
+    func testLateResultFromTimedOutScriptIsIgnored() async {
+        let runner = AppleScriptRunner(label: "test")
 
-        // Times out at 0.2s, but the script finishes at ~0.5s while a second script is running.
-        let first = await bridge.runScriptReturningString("delay 0.5\nreturn \"late\"", timeout: 0.2)
+        // Times out at 0.2s, but the worker finishes at ~0.5s while a second script is running.
+        let first = await runner.readString("return \"late\"", timeout: 0.2, parseDelay: 0.5)
         guard case .timedOut = first else {
             return XCTFail("Expected .timedOut, got \(first)")
         }
 
-        let second = await bridge.runScriptReturningString("delay 0.6\nreturn \"second\"", timeout: 3)
+        let second = await runner.readString("return \"second\"", timeout: 3, parseDelay: 0.6)
         guard case .value(let text) = second else {
             return XCTFail("Expected .value, got \(second)")
         }
         XCTAssertEqual(text, "second")
 
-        // Let the late completion of the first script drain, then make sure the bridge still works.
+        // Let the late completion of the first script drain, then make sure the runner still works.
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let third = await bridge.runScriptReturningString("return \"third\"", timeout: 3)
+        let third = await runner.readString("return \"third\"", timeout: 3)
         guard case .value(let thirdText) = third else {
             return XCTFail("Expected .value, got \(third)")
         }
         XCTAssertEqual(thirdText, "third")
     }
 
-    func testAbandonedWorkerFinishingAfterBridgeIsReleasedDoesNotCrash() async throws {
-        try skipDelayScriptTestsOnCI()
-        // Regression: the worker used to capture the bridge weakly and resume the continuation
+    func testAbandonedWorkerFinishingAfterRunnerIsReleasedDoesNotCrash() async {
+        // Regression: the worker used to capture the runner weakly and resume the continuation
         // with `.timedOut` when `self` was already gone — even though the timeout timer had
         // already resumed it, which is a fatal "resumed more than once" trap. Releasing the
-        // bridge while an abandoned script is still running must be harmless.
-        var bridge: MusicBridge? = MusicBridge()
-        let outcome = await bridge!.runScriptReturningString("delay 0.4\nreturn \"late\"", timeout: 0.1)
+        // runner while an abandoned script is still running must be harmless.
+        var runner: AppleScriptRunner? = AppleScriptRunner(label: "test")
+        let outcome = await runner!.readString("return \"late\"", timeout: 0.1, parseDelay: 0.4)
         guard case .timedOut = outcome else {
             return XCTFail("Expected .timedOut, got \(outcome)")
         }
-        bridge = nil
+        runner = nil
 
         // Let the abandoned worker finish and deliver its stale result to the gate.
         try? await Task.sleep(nanoseconds: 800_000_000)
 
-        // The bridge must still be usable afterwards (and the process must still be alive).
-        let fresh = MusicBridge()
-        let recovered = await fresh.runScriptReturningString("return \"ok\"", timeout: 3)
+        // The runner must still be usable afterwards (and the process must still be alive).
+        let fresh = AppleScriptRunner(label: "test")
+        let recovered = await fresh.readString("return \"ok\"", timeout: 3)
         guard case .value(let text) = recovered else {
             return XCTFail("Expected .value, got \(recovered)")
         }
         XCTAssertEqual(text, "ok")
     }
 
-    func testConcurrentCallersAreSerializedAndAllComplete() async throws {
-        try skipDelayScriptTestsOnCI()
-        let bridge = MusicBridge()
+    func testConcurrentCallersAreSerializedAndAllComplete() async {
+        let runner = AppleScriptRunner(label: "test")
 
         let started = Date()
-        async let slow = bridge.runScriptReturningString("delay 0.5\nreturn \"slow\"", timeout: 5)
+        async let slow = runner.readString("return \"slow\"", timeout: 5, parseDelay: 0.5)
         try? await Task.sleep(nanoseconds: 100_000_000)
-        async let fast = bridge.runScriptReturningString("return \"fast\"", timeout: 5)
+        async let fast = runner.readString("return \"fast\"", timeout: 5)
         let (slowOutcome, fastOutcome) = await (slow, fast)
         let elapsed = Date().timeIntervalSince(started)
 
@@ -524,16 +509,15 @@ final class MusicBridgeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(elapsed, 0.45)
     }
 
-    func testBridgeStillUsableAfterRepeatedTimeouts() async throws {
-        try skipDelayScriptTestsOnCI()
-        let bridge = MusicBridge()
+    func testRunnerStillUsableAfterRepeatedTimeouts() async {
+        let runner = AppleScriptRunner(label: "test")
         for _ in 0..<3 {
-            let outcome = await bridge.runScriptReturningString("delay 2", timeout: 0.1)
+            let outcome = await runner.readString("return 1", timeout: 0.1, parseDelay: 2)
             guard case .timedOut = outcome else {
                 return XCTFail("Expected .timedOut, got \(outcome)")
             }
         }
-        let outcome = await bridge.runScriptReturningString("return \"recovered\"", timeout: 3)
+        let outcome = await runner.readString("return \"recovered\"", timeout: 3)
         guard case .value(let text) = outcome else {
             return XCTFail("Expected .value, got \(outcome)")
         }
@@ -747,5 +731,18 @@ final class MusicBridgeTests: XCTestCase {
             print("[MusicBridgeTests] live fetchArtworkData returned nil after \(String(format: "%.3f", artworkElapsed))s (no artwork, stopped, or Automation access not granted).")
         }
         XCTAssertLessThan(artworkElapsed, 12.0, "fetchArtworkData must respect its timeout")
+    }
+}
+
+/// AppleScript's delay command can stall later main-actor tests and throw on headless Macs.
+/// Pausing the parser exercises the same worker and timeout gate without running an event loop.
+private extension AppleScriptRunner {
+    func readString(
+        _ source: String, timeout: TimeInterval, parseDelay: TimeInterval = 0
+    ) async -> ScriptOutcome<String> {
+        await runScript(source, timeout: timeout) { descriptor in
+            if parseDelay > 0 { Thread.sleep(forTimeInterval: parseDelay) }
+            return descriptor.stringValue ?? ""
+        }
     }
 }
