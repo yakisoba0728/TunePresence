@@ -58,6 +58,25 @@ final class HTTPBodyLimitTests: XCTestCase {
         }
     }
 
+    func testCoverDownloadEnforcesStreamedLimitAndAcceptsExactSize() async {
+        let config = makeSession().configuration
+        let body = Data(repeating: 0x31, count: 1024)
+        BodyLimitStubProtocol.configure(body: body, status: 200, declaredLength: nil)
+        let over = await SafeImageDownloader.download(request(), configuration: config, maxBytes: 1023)
+        let exact = await SafeImageDownloader.download(request(), configuration: config, maxBytes: 1024)
+        XCTAssertNil(over)
+        XCTAssertEqual(exact, body)
+    }
+
+    func testCoverDownloadRejectsLargeHeaderEmptyBodyAndErrors() async {
+        let config = makeSession().configuration
+        for (status, body, length) in [(200, Data([0x31]), 10_000), (200, Data(), 0), (404, Data([0x31]), 1)] {
+            BodyLimitStubProtocol.configure(body: body, status: status, declaredLength: length)
+            let result = await SafeImageDownloader.download(request(), configuration: config, maxBytes: 1024)
+            XCTAssertNil(result)
+        }
+    }
+
     func testNonHTTPResponseIsRejected() async {
         BodyLimitStubProtocol.configure(body: Data("x".utf8), status: 200, declaredLength: nil, forceNonHTTP: true)
         do {
@@ -166,7 +185,7 @@ final class BodyLimitStubProtocol: URLProtocol {
         var headers: [String: String] = ["Content-Type": "application/json"]
         // A huge declared length lets the stub simulate a server announcing a giant body while the
         // actual delivered bytes stay small (so the test is fast and deterministic).
-        headers["Content-Length"] = declared.map(String.init) ?? String(body.count)
+        if let declared { headers["Content-Length"] = String(declared) }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }

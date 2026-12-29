@@ -65,28 +65,21 @@ public enum SafeImageDownloader {
         configuration.waitsForConnectivity = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        let delegate = RedirectValidator()
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        configuration.urlCache = nil
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("TunePresence/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              !data.isEmpty, data.count <= maxBytes else { return nil }
-        return data
+        return await download(request, configuration: configuration, maxBytes: maxBytes)
     }
-}
 
-/// Refuses redirects to anything that is not a public HTTPS URL.
-private final class RedirectValidator: NSObject, URLSessionTaskDelegate {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        completionHandler(SafeURL.isPublicHTTPS(request.url) ? request : nil)
+    /// Apply the byte limit while the body arrives, including when the size is unknown.
+    static func download(_ request: URLRequest, configuration: URLSessionConfiguration, maxBytes: Int) async -> Data? {
+        guard let (data, http) = try? await HTTPBodyLimit.data(
+            for: request,
+            configuration: configuration,
+            maxBytes: maxBytes,
+            allowRedirect: { SafeURL.isPublicHTTPS($0) }
+        ), (200..<300).contains(http.statusCode), !data.isEmpty else { return nil }
+        return data
     }
 }
