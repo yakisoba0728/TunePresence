@@ -888,9 +888,9 @@ final class ITunesCatalogTests: XCTestCase {
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFileURL().path))
         let entries = try readCacheFile()
-        XCTAssertEqual(entries["appleMusic:TRACK-1"]?.artwork, first)
+        XCTAssertEqual(entries["US|appleMusic:TRACK-1"]?.artwork, first)
         XCTAssertEqual(
-            entries["appleMusic:TRACK-1"]?.expiresAt.timeIntervalSinceNow ?? 0,
+            entries["US|appleMusic:TRACK-1"]?.expiresAt.timeIntervalSinceNow ?? 0,
             ITunesCatalog.positiveCacheTTL,
             accuracy: 10
         )
@@ -914,7 +914,7 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.count, 1)
 
         let entries = try? readCacheFile()
-        XCTAssertNotNil(entries?["appleMusic:ticking away|valorant music, grabbitz & bbno$|ticking away - single"])
+        XCTAssertNotNil(entries?["US|appleMusic:ticking away|valorant music, grabbitz & bbno$|ticking away - single"])
     }
 
     func testMissIsCachedForOneHour() async throws {
@@ -938,10 +938,10 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.count, 3)
 
         let entries = try readCacheFile()
-        XCTAssertNotNil(entries["appleMusic:MISS-TRACK"])
-        XCTAssertNil(entries["appleMusic:MISS-TRACK"]?.artwork)
+        XCTAssertNotNil(entries["US|appleMusic:MISS-TRACK"])
+        XCTAssertNil(entries["US|appleMusic:MISS-TRACK"]?.artwork)
         XCTAssertEqual(
-            entries["appleMusic:MISS-TRACK"]?.expiresAt.timeIntervalSinceNow ?? 0,
+            entries["US|appleMusic:MISS-TRACK"]?.expiresAt.timeIntervalSinceNow ?? 0,
             ITunesCatalog.negativeCacheTTL,
             accuracy: 10
         )
@@ -968,7 +968,7 @@ final class ITunesCatalogTests: XCTestCase {
     func testExpiredCacheEntryTriggersNewLookup() async throws {
         let stale = ResolvedArtwork(imageURL: "https://example.com/stale-600x600bb.jpg")
         let expired = ITunesCatalog.CacheEntry(artwork: stale, expiresAt: Date().addingTimeInterval(-60))
-        let data = try JSONEncoder().encode(["appleMusic:TRACK-OLD": expired])
+        let data = try JSONEncoder().encode(["US|appleMusic:TRACK-OLD": expired])
         try data.write(to: cacheFileURL(), options: .atomic)
 
         CatalogStubURLProtocol.install { _ in .json(self.searchJSON([self.jsonResult()])) }
@@ -983,7 +983,7 @@ final class ITunesCatalogTests: XCTestCase {
     func testValidCacheEntryIsServedFromDiskWithoutNetwork() async throws {
         let cached = ResolvedArtwork(imageURL: "https://example.com/cached-600x600bb.jpg", trackViewURL: "https://music.apple.com/us/album/x/1")
         let entry = ITunesCatalog.CacheEntry(artwork: cached, expiresAt: Date().addingTimeInterval(3600))
-        let data = try JSONEncoder().encode(["appleMusic:TRACK-NEW": entry])
+        let data = try JSONEncoder().encode(["US|appleMusic:TRACK-NEW": entry])
         try data.write(to: cacheFileURL(), options: .atomic)
 
         CatalogStubURLProtocol.install { _ in .json(self.searchJSON([])) }
@@ -994,7 +994,7 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.count, 0)
     }
 
-    func testUpdateStorefrontsKeepsCacheAndAppliesToFutureLookups() async {
+    func testUpdateStorefrontsScopesCachedResultsToRegion() async {
         CatalogStubURLProtocol.install { request in
             let country = Self.queryValue("country", in: request)
             if country == "US" || country == "GB" {
@@ -1011,18 +1011,34 @@ final class ITunesCatalogTests: XCTestCase {
         XCTAssertEqual(CatalogStubURLProtocol.requests.compactMap { Self.queryValue("country", in: $0) }, ["US"])
 
         await catalog.updateStorefronts(["kr", " ", "KR", "gb"])
-        // The cached track is still served from the cache; no new request is made.
-        let cached = await catalog.match(for: trackA)
-        XCTAssertEqual(cached, first)
-        XCTAssertEqual(CatalogStubURLProtocol.requests.count, 1)
+        // The current track needs links for the new region too.
+        let refreshed = await catalog.match(for: trackA)
+        XCTAssertEqual(refreshed, first)
+        XCTAssertEqual(CatalogStubURLProtocol.requests.count, 3)
 
         // A new track uses the updated storefronts: KR first (no result), then GB (match).
         let second = await catalog.match(for: trackB)
         XCTAssertNotNil(second)
         XCTAssertEqual(
             CatalogStubURLProtocol.requests.compactMap { Self.queryValue("country", in: $0) },
-            ["US", "KR", "GB"]
+            ["US", "KR", "GB", "KR", "GB"]
         )
+        await catalog.updateStorefronts(["US"])
+        _ = await catalog.match(for: trackA)
+        XCTAssertEqual(CatalogStubURLProtocol.requests.count, 5, "Returning to a region should reuse its match")
+    }
+
+    func testCacheCapacityPrunesExpiredAndOldestEntries() {
+        let now = Date(timeIntervalSince1970: 200)
+        var cache = [String: ITunesCatalog.CacheEntry]()
+        for i in 0...(ITunesCatalog.maxCacheEntries + 50) {
+            cache[String(i)] = .init(artwork: nil, expiresAt: now.addingTimeInterval(Double(i)))
+        }
+        let valid = ITunesCatalog.pruned(cache, now: now)
+        XCTAssertLessThanOrEqual(valid.count, ITunesCatalog.maxCacheEntries)
+        XCTAssertNil(valid["0"])
+        XCTAssertNil(valid["1"])
+        XCTAssertNotNil(valid[String(ITunesCatalog.maxCacheEntries + 50)])
     }
 
     func testUpdateStorefrontsFallsBackToDefaultsWhenEmpty() async {
@@ -1112,6 +1128,8 @@ final class ITunesCatalogTests: XCTestCase {
     // MARK: Live lookup
 
     func testLiveLookupForTickingAway() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_NETWORK_TESTS"] == "1",
+                          "Live catalog and artwork checks are opt-in")
         let catalog = ITunesCatalog(cacheDirectory: tempDirectory)
         let nowPlaying = NowPlaying(
             title: "Ticking Away",

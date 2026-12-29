@@ -17,6 +17,19 @@ final class HTTPBodyLimitTests: XCTestCase {
         BodyLimitStubProtocol.reset()
     }
 
+    func testAlreadyCancelledRequestIsNotStarted() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await HTTPBodyLimit.data(for: request(), session: makeSession(), maxBytes: 1024)
+        }
+        do {
+            try await task.value
+            XCTFail("Expected a cancellation error")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
     func testSmallBodyIsReturned() async throws {
         BodyLimitStubProtocol.configure(body: Data("hello".utf8), status: 200, declaredLength: nil)
         let (data, response) = try await HTTPBodyLimit.data(for: request(), session: makeSession(), maxBytes: 1024)

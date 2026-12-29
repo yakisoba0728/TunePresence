@@ -29,6 +29,8 @@ public actor AnimatedArtworkResolver {
     private let uploaderFactory: @Sendable (String) -> any ArtworkUploading
     private let logger = Logger(subsystem: "dev.tunepresence.app", category: "animated-artwork")
     private var cache: [String: URL] = [:]
+    private var cacheOrder: [String] = []
+    private static let cacheLimit = 128
     private var inFlight: [String: Task<URL?, Never>] = [:]
 
     public init(
@@ -45,18 +47,22 @@ public actor AnimatedArtworkResolver {
     /// or anything along the way fails.
     public func gifURL(for artwork: ResolvedArtwork, apiKey: String) async -> URL? {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, let page = Self.albumPageURL(from: artwork.collectionViewURL) else { return nil }
+        guard !Task.isCancelled, !key.isEmpty, let page = Self.albumPageURL(from: artwork.collectionViewURL) else { return nil }
         let cacheKey = page.absoluteString
         if let cached = cache[cacheKey] { return cached }
-        if let running = inFlight[cacheKey] { return await running.value }
+        if let running = inFlight[cacheKey], !running.isCancelled {
+            let result = await running.value
+            return Task.isCancelled ? nil : result
+        }
 
         let session = self.session
         let options = self.options
         let uploaderFactory = self.uploaderFactory
         let task = Task<URL?, Never> {
-            guard let html = await Self.fetchHTML(page, session: session) else { return nil }
-            guard let m3u8 = Self.extractAmbientVideoURL(from: html) else { return nil }
+            guard !Task.isCancelled, let html = await Self.fetchHTML(page, session: session) else { return nil }
+            guard !Task.isCancelled, let m3u8 = Self.extractAmbientVideoURL(from: html) else { return nil }
             guard let gif = await Self.makeGIF(from: m3u8, options: options) else { return nil }
+            guard !Task.isCancelled else { return nil }
             do {
                 let uploaded = try await uploaderFactory(key).upload(gif, fileExtension: "gif")
                 return URL(string: uploaded.url)
@@ -65,15 +71,32 @@ public actor AnimatedArtworkResolver {
             }
         }
         inFlight[cacheKey] = task
-        let result = await task.value
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard inFlight[cacheKey] == task else { return nil }
         inFlight[cacheKey] = nil
+        guard !Task.isCancelled, !task.isCancelled else { return nil }
         if let result {
             cache[cacheKey] = result
+            cacheOrder.append(cacheKey)
+            if cacheOrder.count > Self.cacheLimit {
+                cache[cacheOrder.removeFirst()] = nil
+            }
             logger.info("Animated artwork ready")
         } else {
             logger.info("No animated artwork available for this album")
         }
         return result
+    }
+
+    public func clearCache() {
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        cache.removeAll()
+        cacheOrder.removeAll()
     }
 
     // MARK: Pure helpers (unit-testable)
@@ -105,9 +128,9 @@ public actor AnimatedArtworkResolver {
 
     /// Frame timestamps (in seconds) for a clip of `duration`, capped at `maxDuration`.
     public static func frameTimes(duration: Double, fps: Double = 10, maxDuration: Double = 2.6) -> [Double] {
-        guard duration.isFinite, duration > 0, fps.isFinite, fps > 0 else { return [] }
+        guard duration.isFinite, duration > 0, fps.isFinite, fps > 0, maxDuration.isFinite, maxDuration > 0 else { return [] }
         let total = min(duration, maxDuration)
-        let count = max(1, Int(total * fps))
+        let count = max(1, Int(min(total * fps, 120)))
         return (0..<count).map { Double($0) / fps }
     }
 
@@ -133,7 +156,8 @@ public actor AnimatedArtworkResolver {
 
     /// Decodes the first few seconds of an HLS stream with AVFoundation and encodes them as a GIF.
     static func makeGIF(from m3u8: String, options: Options = Options()) async -> Data? {
-        guard SafeURL.validate(m3u8) != nil, let url = URL(string: m3u8) else { return nil }
+        guard !Task.isCancelled, options.maxPixelSize.isFinite, options.maxPixelSize > 0,
+              SafeURL.validate(m3u8) != nil, let url = URL(string: m3u8) else { return nil }
         let asset = AVURLAsset(url: url)
         do {
             let duration = try await asset.load(.duration).seconds
@@ -142,7 +166,8 @@ public actor AnimatedArtworkResolver {
 
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: options.maxPixelSize, height: options.maxPixelSize)
+            let side = min(options.maxPixelSize, 512)
+            generator.maximumSize = CGSize(width: side, height: side)
             // Nearest available frame: exact seeking is unreliable (and slow) over HLS.
             generator.requestedTimeToleranceBefore = .positiveInfinity
             generator.requestedTimeToleranceAfter = .positiveInfinity
@@ -161,6 +186,7 @@ public actor AnimatedArtworkResolver {
             let delay = 1.0 / options.fps
             var added = 0
             for seconds in times {
+                guard !Task.isCancelled else { return nil }
                 let time = CMTime(seconds: seconds, preferredTimescale: 600)
                 if let (image, _) = try? await generator.image(at: time) {
                     let frameProperties: [CFString: Any] = [
@@ -175,7 +201,7 @@ public actor AnimatedArtworkResolver {
                     added += 1
                 }
             }
-            guard added >= 2, CGImageDestinationFinalize(destination) else { return nil }
+            guard !Task.isCancelled, added >= 2, CGImageDestinationFinalize(destination) else { return nil }
             var data = output as Data
             // ImageIO labels looping GIFs as GIF87a even though it writes the NETSCAPE2.0 loop
             // extension; bump the version tag to GIF89a so every decoder treats it as animated.

@@ -23,6 +23,7 @@ public enum HTTPBodyLimit {
         session: URLSession,
         maxBytes: Int
     ) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
         let collector = BoundedCollector(maxBytes: maxBytes)
         // A dedicated session keeps our delegate private to this one request. It copies the
         // caller's configuration so injected URLProtocol stubs and timeouts keep working.
@@ -46,6 +47,7 @@ private final class BoundedCollector: NSObject, URLSessionDataDelegate, @uncheck
     private var task: URLSessionDataTask?
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     private var finished = false
+    private var cancelled = false
 
     init(maxBytes: Int) {
         self.maxBytes = maxBytes
@@ -53,19 +55,24 @@ private final class BoundedCollector: NSObject, URLSessionDataDelegate, @uncheck
 
     func run(request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
-            lock.lock()
-            self.continuation = continuation
-            lock.unlock()
             let task = session.dataTask(with: request)
             lock.lock()
+            self.continuation = continuation
             self.task = task
+            let shouldCancel = cancelled
             lock.unlock()
-            task.resume()
+            if shouldCancel {
+                task.cancel()
+                finish(.failure(CancellationError()))
+            } else {
+                task.resume()
+            }
         }
     }
 
     func cancel() {
         lock.lock()
+        cancelled = true
         let task = self.task
         lock.unlock()
         task?.cancel()
@@ -136,6 +143,7 @@ private final class BoundedCollector: NSObject, URLSessionDataDelegate, @uncheck
         finished = true
         let continuation = self.continuation
         self.continuation = nil
+        task = nil
         lock.unlock()
         continuation?.resume(with: result)
     }

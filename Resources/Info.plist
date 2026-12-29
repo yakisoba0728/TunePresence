@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.0</string>
+    <string>1.6.0</string>
     <key>CFBundleVersion</key>
-    <string>150</string>
+    <string>160</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -31,7 +31,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>TunePresence reads the currently playing track from Apple Music and controls playback so it can show it on your Discord profile.</string>
+    <string>TunePresence reads the current track and controls playback in enabled music apps such as Apple Music and Spotify. Sharing on Discord is optional.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 TunePresence contributors. MIT License.</string>
     <key>ITSAppUsesNonExemptEncryption</key>

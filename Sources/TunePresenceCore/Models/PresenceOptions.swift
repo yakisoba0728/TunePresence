@@ -64,7 +64,8 @@ public struct PresenceOptions: Equatable, Sendable, Codable {
     public var showProgress: Bool = true
     public var buttons: LinkButtonStyle = .appleMusic
     public var useCatalogArtwork: Bool = true
-    public var uploadLocalArtwork: Bool = true
+    /// Local covers are only uploaded when the user enables this option.
+    public var uploadLocalArtwork: Bool = false
     public var catalogRegion: CatalogRegion = .automatic
     /// Append the active AirPlay output device (e.g. "HomePod") to the second line.
     public var mentionAirPlayDevice: Bool = false
