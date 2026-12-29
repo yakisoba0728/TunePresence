@@ -854,3 +854,288 @@ extension PresenceControllerTests {
         XCTAssertTrue(h.controller.airPlayDevices.isEmpty)
     }
 }
+
+// MARK: - Panel opening and out-of-order completion
+
+/// Capture each value before blocking so a held request can deliver an old track after a newer
+/// one. Neither real player permissions nor arbitrary timer delays are needed for these races.
+private actor PanelPlayer: MusicControlling {
+    enum Stage { case metadata, controls, airPlay }
+    private var next: Set<Stage> = []
+    private var held: [Stage: CheckedContinuation<Void, Never>] = [:]
+    private var item: NowPlaying?
+    private var controls = true
+    private(set) var reads = 0
+
+    func show(_ sample: NowPlaying?, controllable: Bool = true) {
+        item = sample
+        controls = controllable
+    }
+
+    func hold(_ stage: Stage) { next.insert(stage) }
+    func waiting(_ stage: Stage) -> Bool { held[stage] != nil }
+    func release(_ stage: Stage) { held.removeValue(forKey: stage)?.resume() }
+
+    private func blockIfRequested(_ stage: Stage) async {
+        if next.remove(stage) != nil {
+            await withCheckedContinuation { held[stage] = $0 }
+        }
+    }
+
+    func fetchNowPlaying() async -> NowPlaying? {
+        reads += 1
+        let captured = item
+        await blockIfRequested(.metadata)
+        return captured
+    }
+
+    func activeSourceSupportsControl() async -> Bool {
+        let captured = controls
+        await blockIfRequested(.controls)
+        return captured
+    }
+
+    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] {
+        await blockIfRequested(.airPlay)
+        return []
+    }
+
+    func fetchArtworkData() async -> Data? { nil }
+    func send(_ command: PlaybackCommand) async {}
+}
+
+extension PresenceControllerTests {
+    private func panelController(_ player: PanelPlayer, discord: FakeDiscord = FakeDiscord()) -> PresenceController {
+        PresenceController(
+            music: player, catalog: FakeCatalog(result: catalogArtwork), uploader: FakeUploader(),
+            discordClient: discord, musicRunning: { true }, discordRunning: { true }
+        )
+    }
+
+    func testPanelWaitsForFreshMetadataAndControlsButNotAirPlay() async {
+        let player = PanelPlayer()
+        let controller = panelController(player)
+        await player.show(track(title: "Before", trackID: "1"))
+        await controller.refresh()
+        var titles: [String?] = []
+        controller.onPanelSnapshotReady = { [weak controller] in
+            XCTAssertEqual(controller?.isPanelSnapshotReady, true)
+            XCTAssertEqual(controller?.isPlaying, true)
+            XCTAssertEqual(controller?.canControlPlayback, false)
+            titles.append(controller?.nowPlaying?.title)
+        }
+        await player.show(track(title: "After", trackID: "2"), controllable: false)
+        await player.hold(.controls)
+        await player.hold(.airPlay)
+        controller.setPanelVisible(true)
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        await eventually { await player.waiting(.controls) }
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        XCTAssertTrue(titles.isEmpty)
+        await player.release(.controls)
+        await eventually { await player.waiting(.airPlay) }
+        XCTAssertTrue(controller.isPanelSnapshotReady)
+        XCTAssertEqual(titles, ["After"])
+        controller.setPanelVisible(true)
+        let reads = await player.reads
+        XCTAssertEqual(reads, 2)
+        await player.release(.airPlay)
+        controller.setPanelVisible(false)
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+    }
+
+    func testPanelOldBackgroundReadCannotUnlockNewPresentation() async {
+        let player = PanelPlayer()
+        let controller = panelController(player)
+        await player.show(track(title: "Stale", trackID: "1"))
+        await player.hold(.metadata)
+        let background = Task { await controller.refresh() }
+        await eventually { await player.waiting(.metadata) }
+
+        await player.show(track(title: "Fresh", trackID: "2"))
+        await player.hold(.controls)
+        controller.setPanelVisible(true)
+        await eventually { await player.waiting(.controls) }
+        await player.release(.metadata)
+        await background.value
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        XCTAssertNil(controller.nowPlaying)
+        await player.release(.controls)
+        await eventually { controller.isPanelSnapshotReady }
+        XCTAssertEqual(controller.nowPlaying?.title, "Fresh")
+    }
+
+    func testPanelReopenRejectsAnEarlierVisibilitySessionAndItsLateResult() async {
+        let player = PanelPlayer()
+        let discord = FakeDiscord()
+        let controller = panelController(player, discord: discord)
+        await player.show(track(title: "First", trackID: "1"))
+        await controller.refresh()
+        controller.setPanelVisible(true)
+        await eventually { controller.isPanelSnapshotReady }
+
+        await player.show(track(title: "Stale", trackID: "2"), controllable: false)
+        await player.hold(.controls)
+        let oldRead = Task { await controller.refresh() }
+        await eventually { await player.waiting(.controls) }
+        controller.setPanelVisible(false)
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        await player.show(track(title: "Last", trackID: "3"))
+        controller.setPanelVisible(true)
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        await eventually { controller.isPanelSnapshotReady }
+        await player.release(.controls)
+        await oldRead.value
+        XCTAssertEqual(controller.nowPlaying?.title, "Last")
+        XCTAssertTrue(controller.canControlPlayback)
+        await eventually { await discord.sentActivities.count == 2 }
+        let names = await discord.activities.map { $0?.details }
+        XCTAssertEqual(names, ["First", "Last"])
+        controller.stop()
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+    }
+
+    func testPanelUnchangedTrackAndIdleEachUnlockExactlyOnce() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        var callbacks: [String?] = []
+        h.controller.onPanelSnapshotReady = { [weak controller = h.controller] in
+            callbacks.append(controller?.nowPlaying?.title)
+        }
+        for _ in 0..<2 {
+            h.controller.setPanelVisible(true)
+            XCTAssertFalse(h.controller.isPanelSnapshotReady)
+            await eventually { h.controller.isPanelSnapshotReady }
+            await h.controller.refresh()
+            h.controller.setPanelVisible(false)
+        }
+        XCTAssertEqual(callbacks, ["Ticking Away", "Ticking Away"])
+        let activities = await h.discord.activities
+        let matches = await h.catalog.matchCount
+        XCTAssertEqual(activities.count, 1)
+        XCTAssertEqual(matches, 1)
+        h.music.snapshot = nil
+        h.controller.setPanelVisible(true)
+        XCTAssertFalse(h.controller.isPanelSnapshotReady)
+        await eventually { h.controller.isPanelSnapshotReady }
+        XCTAssertNil(h.controller.nowPlaying)
+        XCTAssertEqual(callbacks, ["Ticking Away", "Ticking Away", nil])
+        await eventually { await h.discord.activities.count == 2 }
+        h.controller.setPanelVisible(false)
+        h.controller.setPanelVisible(true)
+        await eventually { h.controller.isPanelSnapshotReady }
+        XCTAssertEqual(callbacks, ["Ticking Away", "Ticking Away", nil, nil])
+    }
+}
+
+extension PresenceControllerTests {
+    func testPanelKeepsInFlightCoverForUnchangedSongWithoutWaitingForIt() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        await h.catalog.holdNextMatch()
+        let background = Task { await h.controller.refresh() }
+        await eventually { await h.catalog.isWaiting }
+
+        var covers: [String] = []
+        h.controller.onArtworkResolved = { sample, _ in covers.append(sample.title) }
+        h.controller.setPanelVisible(true)
+        await eventually { h.controller.isPanelSnapshotReady }
+        XCTAssertEqual(h.controller.nowPlaying?.title, "Ticking Away")
+        XCTAssertTrue(covers.isEmpty)
+        await h.catalog.releaseMatch()
+        await background.value
+        await eventually { h.controller.isPresenceActive }
+        let matches = await h.catalog.matchCount
+        XCTAssertEqual(matches, 1)
+        XCTAssertEqual(covers, ["Ticking Away"])
+        XCTAssertEqual(h.controller.artworkURL, catalogArtwork.imageURL)
+    }
+
+    func testPanelRetiresOldArtworkLookupAfterConfirmingAnotherSong() async {
+        let h = makeHarness()
+        h.music.snapshot = track(title: "Before", trackID: "1")
+        await h.catalog.holdNextMatch()
+        let background = Task { await h.controller.refresh() }
+        await eventually { await h.catalog.isWaiting }
+
+        var covers: [String] = []
+        h.controller.onArtworkResolved = { sample, _ in covers.append(sample.title) }
+        h.music.snapshot = track(title: "After", trackID: "2")
+        h.controller.setPanelVisible(true)
+        await eventually { h.controller.isPanelSnapshotReady }
+        XCTAssertEqual(h.controller.nowPlaying?.title, "After")
+        await eventually { h.controller.isPresenceActive }
+        await h.catalog.releaseMatch()
+        await background.value
+        XCTAssertEqual(covers, ["After"])
+        let names = await h.discord.activities.map { $0?.details }
+        XCTAssertEqual(names, ["After"])
+    }
+
+    func testPanelOpensDuringDiscordWriteAndQueuesLatestActivityInOrder() async {
+        let h = makeHarness()
+        h.music.snapshot = track(title: "Before", trackID: "1")
+        await h.discord.holdNextWrite()
+        let background = Task { await h.controller.refresh() }
+        await eventually { await h.discord.isWaiting }
+        h.music.snapshot = track(title: "After", trackID: "2")
+        h.controller.setPanelVisible(true)
+        await eventually { h.controller.isPanelSnapshotReady }
+        XCTAssertEqual(h.controller.nowPlaying?.title, "After")
+        let beforeRelease = await h.discord.activities.count
+        XCTAssertEqual(beforeRelease, 0)
+        await h.discord.releaseWrite()
+        await background.value
+        let names = await h.discord.activities.map { $0?.details }
+        let connects = await h.discord.connectCount
+        XCTAssertEqual(names, ["Before", "After"])
+        XCTAssertEqual(connects, 1)
+    }
+
+    func testRefreshDuringOpeningDropsSupersededSampleAndCoalescesEvents() async {
+        let player = PanelPlayer()
+        let controller = panelController(player)
+        await controller.refresh()
+        var titles: [String?] = []
+        controller.onPanelSnapshotReady = { [weak controller] in titles.append(controller?.nowPlaying?.title) }
+        await player.show(track(title: "Stale", trackID: "1"))
+        await player.hold(.metadata)
+        controller.setPanelVisible(true)
+        await eventually { await player.waiting(.metadata) }
+        await player.show(track(title: "Latest", trackID: "2"))
+        for _ in 0..<8 { await controller.refresh() }
+        await player.release(.metadata)
+        await eventually { controller.isPanelSnapshotReady }
+        XCTAssertEqual(titles, ["Latest"])
+        let reads = await player.reads
+        XCTAssertEqual(reads, 3)
+    }
+
+    func testCloseAndStopDoNotPublishLateOpeningSnapshot() async {
+        let player = PanelPlayer()
+        let controller = panelController(player)
+        await controller.refresh()
+        controller.onPanelSnapshotReady = { XCTFail("No visible presentation") }
+        await player.show(track())
+        await player.hold(.metadata)
+        controller.setPanelVisible(true)
+        await eventually { await player.waiting(.metadata) }
+        controller.setPanelVisible(false)
+        await player.release(.metadata)
+        await eventually { controller.isPlaying }
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+
+        // Retain the opening task so the final assertions run after its late result.
+        controller.stop()
+        await player.hold(.metadata)
+        controller.setPanelVisible(true)
+        let opening = Task { await controller.refresh() }
+        await eventually { await player.waiting(.metadata) }
+        controller.stop()
+        await player.release(.metadata)
+        await opening.value
+        XCTAssertFalse(controller.isPanelSnapshotReady)
+        XCTAssertNil(controller.nowPlaying)
+    }
+}
