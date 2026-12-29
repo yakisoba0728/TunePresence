@@ -8,11 +8,15 @@ private final class FakeMusic: MusicControlling, @unchecked Sendable {
     var artworkData: Data?
     var airPlayDevices: [String] = []
     private(set) var commands: [PlaybackCommand] = []
+    private(set) var airPlayFetchCount = 0
     private(set) var artworkFetchCount = 0
     private(set) var seekPositions: [TimeInterval] = []
 
     func fetchNowPlaying() async -> NowPlaying? { snapshot }
-    func fetchActiveAirPlayDevices() async -> [String] { airPlayDevices }
+    func fetchActiveAirPlayDevices() async -> [String] {
+        airPlayFetchCount += 1
+        return airPlayDevices
+    }
     func seek(to time: TimeInterval) async { seekPositions.append(time) }
     func fetchArtworkData() async -> Data? {
         artworkFetchCount += 1
@@ -36,12 +40,24 @@ private actor FakeCatalog: CatalogMatching {
     private(set) var matchCount = 0
     private(set) var cleared = 0
     private(set) var storefronts: [String] = []
+    private var hold = false
+    private var heldMatch: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { heldMatch != nil }
+    func holdNextMatch() { hold = true }
+    func releaseMatch() {
+        heldMatch?.resume()
+        heldMatch = nil
+    }
 
     init(result: ResolvedArtwork? = nil) { self.result = result }
 
     func setResult(_ result: ResolvedArtwork?) { self.result = result }
     func match(for nowPlaying: NowPlaying) async -> ResolvedArtwork? {
         matchCount += 1
+        if hold {
+            hold = false
+            await withCheckedContinuation { heldMatch = $0 }
+        }
         return result
     }
     func clearCache() async { cleared += 1 }
@@ -55,6 +71,14 @@ private actor FakeDiscord: DiscordIPCServicing {
     private(set) var activities: [DiscordActivity?] = []
     private(set) var connectCount = 0
     private(set) var disconnectCount = 0
+    private var hold = false
+    private var heldWrite: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { heldWrite != nil }
+    func holdNextWrite() { hold = true }
+    func releaseWrite() {
+        heldWrite?.resume()
+        heldWrite = nil
+    }
 
     func setConnectError(_ error: Error?) { connectError = error }
     func setSetError(_ error: Error?) { setError = error }
@@ -70,6 +94,10 @@ private actor FakeDiscord: DiscordIPCServicing {
 
     func setActivity(_ activity: DiscordActivity?) async throws {
         if let setError { throw setError }
+        if hold {
+            hold = false
+            await withCheckedContinuation { heldWrite = $0 }
+        }
         activities.append(activity)
     }
 
@@ -261,9 +289,7 @@ final class PresenceControllerTests: XCTestCase {
 
         await h.discord.setConnectError(nil)
         h.controller.reconnect()
-        // reconnect() is asynchronous internally; wait briefly for it to finish.
-        try? await Task.sleep(for: .milliseconds(400))
-        await h.controller.refresh()
+        await eventually { h.controller.isPresenceActive }
         XCTAssertTrue(h.controller.connection.isConnected)
         let value7 = await h.discord.sentActivities.count
         XCTAssertEqual(value7, 1)
@@ -286,8 +312,7 @@ final class PresenceControllerTests: XCTestCase {
 
         await h.discord.setSetError(nil)
         h.controller.reconnect()
-        try? await Task.sleep(for: .milliseconds(400))
-        await h.controller.refresh()
+        await eventually { h.controller.isPresenceActive }
         XCTAssertTrue(h.controller.isPresenceActive)
         let value9 = await h.discord.sentActivities.last?.details
         XCTAssertEqual(value9, "Another")
@@ -318,7 +343,9 @@ final class PresenceControllerTests: XCTestCase {
     }
 
     func testArtworkFallsBackToLocalUpload() async {
-        let h = makeHarness()
+        var options = PresenceOptions()
+        options.uploadLocalArtwork = true
+        let h = makeHarness(options: options)
         await h.catalog.setResult(nil)
         h.music.snapshot = track()
         h.music.artworkData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
@@ -349,7 +376,9 @@ final class PresenceControllerTests: XCTestCase {
     }
 
     func testUploadFailureStillPublishesWithoutArtwork() async {
-        let h = makeHarness()
+        var options = PresenceOptions()
+        options.uploadLocalArtwork = true
+        let h = makeHarness(options: options)
         await h.catalog.setResult(nil)
         h.uploader.result = .failure(ArtworkUploadError.serverError(500))
         h.music.snapshot = track()
@@ -368,7 +397,7 @@ final class PresenceControllerTests: XCTestCase {
         var options = h.controller.options
         options.secondLine = .artist
         h.controller.options = options
-        try? await Task.sleep(for: .milliseconds(300))
+        await eventually { await h.discord.sentActivities.last?.state == "Artist" }
         let sent = await h.discord.sentActivities
         XCTAssertEqual(sent.last?.state, "Artist")
     }
@@ -378,7 +407,7 @@ final class PresenceControllerTests: XCTestCase {
         var options = h.controller.options
         options.catalogRegion = .southKorea
         h.controller.options = options
-        try? await Task.sleep(for: .milliseconds(200))
+        await eventually { await h.catalog.storefronts == ["KR", "US"] }
         let storefronts = await h.catalog.storefronts
         XCTAssertEqual(storefronts, ["KR", "US"])
     }
@@ -396,7 +425,7 @@ final class PresenceControllerTests: XCTestCase {
         h.music.snapshot = track()
         await h.controller.refresh()
         h.controller.invalidateArtworkCache()
-        try? await Task.sleep(for: .milliseconds(200))
+        await eventually { await h.catalog.matchCount == 2 }
         await h.controller.refresh()
         let matches = await h.catalog.matchCount
         XCTAssertEqual(matches, 2, "Invalidating the artwork cache forces a fresh catalog lookup")
@@ -408,8 +437,7 @@ final class PresenceControllerTests: XCTestCase {
         let h = makeHarness(options: options)
         h.music.snapshot = track()
         h.music.airPlayDevices = ["Living Room"]
-        h.controller.start()
-        try? await Task.sleep(for: .milliseconds(700))
+        await h.controller.refresh()
         XCTAssertEqual(h.controller.airPlayOutput, "Living Room")
         let sent = await h.discord.sentActivities
         XCTAssertTrue(sent.contains { $0.state?.contains("Living Room") == true })
@@ -420,8 +448,8 @@ final class PresenceControllerTests: XCTestCase {
         let h = makeHarness()
         h.music.snapshot = track()
         h.music.airPlayDevices = ["Living Room"]
-        h.controller.start()
-        try? await Task.sleep(for: .milliseconds(700))
+        h.controller.setPanelVisible(true)
+        await h.controller.refresh()
         XCTAssertEqual(h.controller.airPlayOutput, "Living Room")
         let sent = await h.discord.sentActivities
         XCTAssertTrue(sent.allSatisfy { $0.state?.contains("Living Room") != true })
@@ -430,6 +458,7 @@ final class PresenceControllerTests: XCTestCase {
 
     func testImgBBHostIsUsedWhenConfigured() async {
         var options = PresenceOptions()
+        options.uploadLocalArtwork = true
         options.artworkHost = .imgbb
         options.imgbbAPIKey = "test-key"
         let imgbb = FakeUploader()
@@ -445,8 +474,9 @@ final class PresenceControllerTests: XCTestCase {
         XCTAssertEqual(h.uploader.uploadCount, 0, "litterbox must not be used when ImgBB is selected")
     }
 
-    func testImgBBWithoutKeyFallsBackToLitterbox() async {
+    func testImgBBWithoutKeySkipsUpload() async {
         var options = PresenceOptions()
+        options.uploadLocalArtwork = true
         options.artworkHost = .imgbb
         options.imgbbAPIKey = "   "
         let imgbb = FakeUploader()
@@ -456,11 +486,15 @@ final class PresenceControllerTests: XCTestCase {
         h.music.artworkData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01])
         await h.controller.refresh()
         XCTAssertEqual(imgbb.uploadCount, 0)
-        XCTAssertEqual(h.uploader.uploadCount, 1)
+        XCTAssertEqual(h.uploader.uploadCount, 0)
+        XCTAssertEqual(h.music.artworkFetchCount, 0)
+        XCTAssertTrue(h.controller.isPresenceActive)
     }
 
     func testExpiredTemporaryArtworkIsUploadedAgain() async {
-        let h = makeHarness()
+        var options = PresenceOptions()
+        options.uploadLocalArtwork = true
+        let h = makeHarness(options: options)
         await h.catalog.setResult(nil)
         // An upload that expires immediately (like a litterbox URL after its hour is up).
         h.uploader.result = .success(UploadedArtwork(url: "https://files.example.com/art.png", expiresAt: Date().addingTimeInterval(-5)))
@@ -489,11 +523,11 @@ final class PresenceControllerTests: XCTestCase {
         h.music.snapshot = track()
         h.controller.start()
         XCTAssertTrue(h.controller.isStarted)
-        try? await Task.sleep(for: .milliseconds(500))
+        await eventually { h.controller.isPresenceActive }
         XCTAssertTrue(h.controller.isPresenceActive)
         h.controller.stop()
         XCTAssertFalse(h.controller.isStarted)
-        try? await Task.sleep(for: .milliseconds(300))
+        await eventually { await h.discord.disconnectCount > 0 }
         XCTAssertFalse(h.controller.isPresenceActive)
         let value12 = await h.discord.activities.last
         XCTAssertEqual(value12, .some(nil))
@@ -524,14 +558,269 @@ extension PresenceControllerTests {
         XCTAssertEqual(h.controller.nowPlaying?.source, .youtubeMusic)
     }
 
-    func testAuditDisabledAppleMusicStillPollsAirPlay() async {
+    func testDisabledAppleMusicSkipsAirPlay() async {
         var options = PresenceOptions()
         options.sourceAppleMusic = false
         let h = makeHarness(options: options)
         h.music.airPlayDevices = ["Bedroom"]
-        h.controller.start()
-        defer { h.controller.stop() }
-        try? await Task.sleep(for: .milliseconds(350))
+        h.music.snapshot = track()
+        await h.controller.refresh()
         XCTAssertNil(h.controller.airPlayOutput)
+        XCTAssertEqual(h.music.airPlayFetchCount, 0)
+    }
+}
+
+extension PresenceControllerTests {
+    private func eventually(
+        file: StaticString = #filePath, line: UInt = #line,
+        _ condition: () async -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !(await condition()) {
+            if ContinuousClock.now >= deadline {
+                return XCTFail("Condition was not satisfied before timeout", file: file, line: line)
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testPrivateStartTracksLocallyWithoutMatchingOrPublishing() async {
+        var options = PresenceOptions()
+        options.uploadLocalArtwork = true
+        let h = makeHarness(options: options)
+        h.controller.sharingEnabled = false
+        var callbacks = 0
+        h.controller.onArtworkResolved = { _, _ in callbacks += 1 }
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        await h.controller.refresh()
+        let matches = await h.catalog.matchCount
+        let connects = await h.discord.connectCount
+        XCTAssertEqual(matches, 0)
+        XCTAssertEqual(connects, 0)
+        XCTAssertEqual(h.uploader.uploadCount, 0)
+        XCTAssertFalse(h.controller.isPresenceActive)
+        XCTAssertTrue(h.controller.isPlaying)
+        XCTAssertEqual(h.controller.nowPlaying?.title, "Ticking Away")
+        XCTAssertNil(h.controller.artworkURL)
+        XCTAssertEqual(callbacks, 1)
+    }
+
+    func testSharingSwitchClearsAndResumesTheCurrentSong() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        h.controller.sharingEnabled = false
+        XCTAssertFalse(h.controller.isPresenceActive)
+        await eventually { await h.discord.activities.count == 2 }
+        h.music.snapshot = self.track(title: "Private", trackID: "2")
+        await h.controller.refresh()
+        XCTAssertNil(h.controller.trackLink)
+        XCTAssertEqual(h.controller.nowPlaying?.title, "Private")
+        h.controller.sharingEnabled = true
+        await eventually { await h.discord.sentActivities.count == 2 }
+        let activities = await h.discord.activities
+        XCTAssertEqual(activities.map { $0?.details }, ["Ticking Away", nil, "Private"])
+    }
+
+    func testDisablingSharingDuringMatchPreventsLateUploadAndPublication() async {
+        var options = PresenceOptions()
+        options.uploadLocalArtwork = true
+        let h = makeHarness(options: options)
+        await h.catalog.setResult(nil)
+        await h.catalog.holdNextMatch()
+        h.music.snapshot = track()
+        h.music.artworkData = Data([1, 2, 3])
+        let refresh = Task { await h.controller.refresh() }
+        await eventually { await h.catalog.isWaiting }
+        h.controller.sharingEnabled = false
+        await h.catalog.releaseMatch()
+        await refresh.value
+        await h.controller.refresh()
+        let count = await h.discord.connectCount
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(h.uploader.uploadCount, 0)
+        XCTAssertNil(h.controller.artworkURL)
+    }
+
+    func testPrivateModeSerializesClearAfterInFlightDiscordWrite() async {
+        let h = makeHarness()
+        await h.discord.holdNextWrite()
+        h.music.snapshot = track()
+        let refresh = Task { await h.controller.refresh() }
+        await eventually { await h.discord.isWaiting }
+        h.controller.sharingEnabled = false
+        h.controller.sharingEnabled = true
+        h.music.snapshot = track(title: "Again", trackID: "3")
+        await h.discord.releaseWrite()
+        await refresh.value
+        await eventually { await h.discord.activities.count == 3 }
+        let updates = await h.discord.activities.map { $0?.details }
+        XCTAssertEqual(updates, ["Ticking Away", nil, "Again"])
+        await eventually { h.controller.isPresenceActive }
+    }
+
+    func testNoRemoteArtworkForHiddenPauseOrAbsentDiscord() async {
+        let h = makeHarness()
+        h.music.snapshot = track(state: .paused)
+        await h.controller.refresh()
+        h.running.discord = false
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        let matches = await h.catalog.matchCount
+        XCTAssertEqual(matches, 0)
+        XCTAssertEqual(h.controller.connection, .waitingForDiscord)
+    }
+
+    func testNormalSamplesKeepClockAndDoNotRepeatUICallback() async {
+        let h = makeHarness()
+        let initial = track()
+        var callbacks = 0
+        h.controller.onArtworkResolved = { _, _ in callbacks += 1 }
+        h.music.snapshot = initial
+        await h.controller.refresh()
+        for index in 1...30 {
+            var next = initial
+            let step = Double(index) / 10
+            next.position += step
+            next.sampledAt = initial.sampledAt.addingTimeInterval(step)
+            h.music.snapshot = next
+            await h.controller.refresh()
+        }
+        XCTAssertEqual(h.controller.nowPlaying?.sampledAt, initial.sampledAt)
+        XCTAssertEqual(callbacks, 1)
+        XCTAssertEqual(h.music.airPlayFetchCount, 0, "Hidden controls with no device mention must never enumerate AirPlay")
+        let posts = await h.discord.sentActivities.count
+        XCTAssertEqual(posts, 1)
+        h.music.snapshot = track(position: 70)
+        await h.controller.refresh()
+        XCTAssertEqual(h.controller.nowPlaying?.position, 70)
+        XCTAssertEqual(callbacks, 1)
+        h.music.snapshot = nil
+        await h.controller.refresh()
+        XCTAssertFalse(h.controller.isPlaying)
+        h.music.snapshot = initial
+        await h.controller.refresh()
+        XCTAssertEqual(callbacks, 2)
+    }
+}
+
+extension PresenceControllerTests {
+    func testRegionChangeInvalidatesExistingTrackAndRefreshesInNewRegion() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        let newURL = "https://example.com/jp.jpg"
+        await h.catalog.setResult(ResolvedArtwork(imageURL: newURL))
+        h.controller.options.catalogRegion = .southKorea
+        h.controller.options.catalogRegion = .japan
+        await eventually { h.controller.artworkURL == newURL }
+        let stores = await h.catalog.storefronts
+        XCTAssertEqual(stores, ["JP", "US"])
+        let matches = await h.catalog.matchCount
+        XCTAssertEqual(matches, 2)
+    }
+
+    func testArtworkCacheHasCapacityLimit() async {
+        let h = makeHarness()
+        for index in 0...PresenceArtwork.capacity {
+            h.music.snapshot = track(trackID: String(index))
+            await h.controller.refresh()
+        }
+        h.music.snapshot = track(trackID: "0")
+        await h.controller.refresh()
+        let lookups = await h.catalog.matchCount
+        XCTAssertEqual(lookups, PresenceArtwork.capacity + 2)
+    }
+
+    func testLateCoverSchedulesOneUpdateAndReusesCachedResult() async {
+        let h = makeHarness()
+        let resolver = PresenceArtwork(
+            catalog: h.catalog, music: h.music, uploader: h.uploader, imgbbUploader: nil,
+            animated: AnimatedArtworkResolver(), wait: .milliseconds(30)
+        )
+        await h.catalog.holdNextMatch()
+        var updates = 0
+        let initial = await resolver.resolve(track(), options: PresenceOptions()) { updates += 1 }
+        XCTAssertNil(initial)
+        await eventually { await h.catalog.isWaiting }
+        let second = await resolver.resolve(track(), options: PresenceOptions()) { updates += 1 }
+        XCTAssertNil(second)
+        await h.catalog.releaseMatch()
+        await eventually { updates == 1 }
+        XCTAssertEqual(resolver.cachedArtwork(for: track().trackKey), catalogArtwork)
+        let count = await h.catalog.matchCount
+        XCTAssertEqual(count, 1)
+    }
+
+    func testPollPolicyRespectsForegroundPreferenceAndSlowsBackground() {
+        var options = PresenceOptions()
+        options.pollInterval = 0.5
+        XCTAssertEqual(PresenceController.pollDelay(options: options, visible: true, state: .playing), 0.5)
+        XCTAssertEqual(PresenceController.pollDelay(options: options, visible: false, state: .playing), 3)
+        XCTAssertEqual(PresenceController.pollDelay(options: options, visible: false, state: nil), 5)
+        options.pollInterval = 5
+        XCTAssertEqual(PresenceController.pollDelay(options: options, visible: false, state: .playing), 5)
+        options.sourceAppleMusic = false
+        options.sourceSpotify = false
+        options.sourceTidal = false
+        options.sourceYouTubeMusic = false
+        options.sourceOtherApps = false
+        XCTAssertEqual(PresenceController.pollDelay(options: options, visible: true, state: nil), 30)
+    }
+
+    func testOtherPlayerNeverQueriesAirPlay() async {
+        let h = makeHarness()
+        var sample = track()
+        sample.source = .spotify
+        h.music.snapshot = sample
+        await h.controller.refresh()
+        XCTAssertEqual(h.music.airPlayFetchCount, 0)
+        XCTAssertTrue(h.controller.airPlayDevices.isEmpty)
+        XCTAssertNil(h.controller.airPlayOutput)
+    }
+}
+
+extension PresenceControllerTests {
+    func testTogglingProgressUpdatesDiscordWithoutWaitingForHeartbeat() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        await h.controller.refresh()
+        h.controller.options.showProgress = false
+        await h.controller.refresh()
+        h.controller.options.showProgress = true
+        await h.controller.refresh()
+        let progress = await h.discord.sentActivities.map { $0.timestamps != nil }
+        XCTAssertEqual(progress, [true, false, true])
+    }
+
+    func testPresentationChangesBeforeStartupDoNotStartPlaybackOrSharing() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        h.controller.options.sourceAppleMusic = false
+        h.controller.options.showProgress = false
+        h.controller.sharingEnabled = false
+        h.controller.sharingEnabled = true
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertNil(h.controller.nowPlaying)
+        let count = await h.discord.connectCount
+        XCTAssertEqual(count, 0)
+    }
+}
+
+extension PresenceControllerTests {
+    func testOpeningThePanelQueriesAirPlayOnceAcrossRapidRefreshes() async {
+        let h = makeHarness()
+        h.music.snapshot = track()
+        h.music.airPlayDevices = ["Office"]
+        await h.controller.refresh()
+        XCTAssertEqual(h.music.airPlayFetchCount, 0)
+        h.controller.setPanelVisible(true)
+        await eventually { h.controller.airPlayOutput == "Office" }
+        for _ in 0..<30 { await h.controller.refresh() }
+        XCTAssertEqual(h.music.airPlayFetchCount, 1)
+        h.controller.options.sourceAppleMusic = false
+        XCTAssertNil(h.controller.airPlayOutput)
+        XCTAssertTrue(h.controller.airPlayDevices.isEmpty)
     }
 }

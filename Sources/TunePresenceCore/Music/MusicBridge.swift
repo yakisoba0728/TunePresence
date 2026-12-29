@@ -16,7 +16,7 @@ import Foundation
 /// still served on a fresh worker thread. A script that was abandoned this way is ignored when it
 /// eventually returns (tracked through a generation token), so a stuck Music.app can never wedge
 /// the bridge.
-public final class MusicBridge: MusicControlling, @unchecked Sendable {
+public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     // MARK: - Tunables
 
     /// Swift-side deadline for metadata queries. The AppleScript itself gives up after 4 seconds.
@@ -126,6 +126,66 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         end tell
     end timeout
     """
+
+    /// Fetch the cover and its identity as one result. Keep the source static even for
+    /// file-backed tracks with no persistent ID, using the same metadata fallback as trackKey.
+    static let keyedArtworkScript = """
+    with timeout of 7 seconds
+        tell application "Music"
+            try
+                set t to current track
+                set trackIDText to ""
+                set trackName to ""
+                set artistName to ""
+                set albumName to ""
+                try
+                    set v to persistent ID of t
+                    if v is not missing value then set trackIDText to (v as text)
+                end try
+                if trackIDText is "" then
+                    set trackName to (name of t as text)
+                    try
+                        set v to artist of t
+                        if v is not missing value then set artistName to (v as text)
+                    end try
+                    try
+                        set v to album of t
+                        if v is not missing value then set albumName to (v as text)
+                    end try
+                end if
+                set coverBytes to raw data of artwork 1 of t
+                return {trackIDText, trackName, artistName, albumName, coverBytes}
+            on error
+                return missing value
+            end try
+        end tell
+    end timeout
+    """
+
+    static let positionScript = """
+    with timeout of 3 seconds
+        tell application "Music"
+            set stateText to (player state as text)
+            if stateText is not "playing" then return {stateText}
+            set trackIdentity to (persistent ID of current track as text)
+            return {stateText, trackIdentity, (player position as real)}
+        end tell
+    end timeout
+    """
+
+    func samplePosition(for previous: NowPlaying) async -> DesktopSample {
+        let identity = previous.trackID
+        guard !identity.isEmpty else { return .needsMetadata }
+        guard Self.isMusicRunning else { return .unavailable }
+        let result = await runner.runScript(Self.positionScript, timeout: 4) {
+            DesktopSample.parse($0, previous: previous, identity: identity, now: Date())
+        }
+        switch result {
+        case .value(let sample): return sample
+        case .failed: return .needsMetadata
+        case .timedOut: return .unavailable
+        }
+    }
 
     static let playPauseScript = """
     with timeout of 3 seconds
@@ -276,7 +336,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     /// (`-1743`), when Music is unavailable (`-600`) or when the query times out.
     public func fetchNowPlaying() async -> NowPlaying? {
         guard Self.isMusicRunning else { return nil }
-        let outcome = await runScript(Self.metadataScript, timeout: Self.metadataTimeout) { descriptor in
+        let outcome = await runner.runScript(Self.metadataScript, timeout: Self.metadataTimeout) { descriptor in
             Self.parseNowPlaying(from: descriptor, sampledAt: Date())
         }
         if case .value(let nowPlaying?) = outcome { return nowPlaying }
@@ -288,11 +348,37 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     /// is empty / larger than 20 MB.
     public func fetchArtworkData() async -> Data? {
         guard Self.isMusicRunning else { return nil }
-        let outcome = await runScript(Self.artworkScript, timeout: Self.artworkTimeout) { descriptor in
+        let outcome = await runner.runScript(Self.artworkScript, timeout: Self.artworkTimeout) { descriptor in
             Self.parseArtworkData(from: descriptor)
         }
         if case .value(let data?) = outcome { return data }
         return nil
+    }
+
+    public func fetchArtworkData(for trackKey: String) async -> Data? {
+        await fetchLocalArtworkData(for: trackKey)
+    }
+
+    public func fetchLocalArtworkData(for trackKey: String) async -> Data? {
+        guard Self.isMusicRunning, !Task.isCancelled else { return nil }
+        let result = await runner.runScript(Self.keyedArtworkScript, timeout: Self.artworkTimeout) {
+            Self.parseKeyedArtwork(from: $0, for: trackKey)
+        }
+        if case .value(let data) = result { return data }
+        return nil
+    }
+
+    static func parseKeyedArtwork(from descriptor: NSAppleEventDescriptor, for trackKey: String) -> Data? {
+        guard descriptor.descriptorType == typeAEList, descriptor.numberOfItems == 5,
+              let data = descriptor.atIndex(5) else { return nil }
+        let sample = NowPlaying(
+            title: string(at: 2, in: descriptor),
+            artist: string(at: 3, in: descriptor),
+            album: string(at: 4, in: descriptor),
+            trackID: string(at: 1, in: descriptor)
+        )
+        guard sample.trackKey == trackKey else { return nil }
+        return parseArtworkData(from: data)
     }
 
     /// Sends a transport command. Fire-and-forget: errors and timeouts are ignored. Does nothing
@@ -305,7 +391,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         case .next: source = Self.nextTrackScript
         case .previous: source = Self.previousTrackScript
         }
-        _ = await runScript(source, timeout: Self.commandTimeout) { _ in () }
+        _ = await runner.runScript(source, timeout: Self.commandTimeout) { _ in () }
     }
 
     /// Returns the names of the AirPlay output devices that are currently active and are not the
@@ -316,7 +402,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     /// unavailable (`-600`), on any AppleScript error, or on timeout.
     public func fetchActiveAirPlayDevices() async -> [String] {
         guard Self.isMusicRunning else { return [] }
-        let outcome = await runScript(Self.airPlayDevicesScript, timeout: Self.airPlayTimeout) { descriptor in
+        let outcome = await runner.runScript(Self.airPlayDevicesScript, timeout: Self.airPlayTimeout) { descriptor in
             Self.parseActiveAirPlayDevices(from: descriptor)
         }
         if case .value(let names) = outcome { return names }
@@ -327,7 +413,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     /// not running, access is denied, or the query fails.
     public func fetchAirPlayDevices() async -> [AirPlayDevice] {
         guard Self.isMusicRunning else { return [] }
-        let outcome = await runScript(Self.airPlayDeviceListScript, timeout: Self.airPlayTimeout) { descriptor in
+        let outcome = await runner.runScript(Self.airPlayDeviceListScript, timeout: Self.airPlayTimeout) { descriptor in
             Self.parseAirPlayDevices(from: descriptor)
         }
         if case .value(let devices) = outcome { return devices }
@@ -339,7 +425,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     @discardableResult
     public func selectAirPlayDevice(named name: String?) async -> Bool {
         guard Self.isMusicRunning else { return false }
-        let outcome = await runScript(Self.selectAirPlayDeviceScript(name: name), timeout: 4) { _ in () }
+        let outcome = await runner.runScript(Self.selectAirPlayDeviceScript(name: name), timeout: 4) { _ in () }
         if case .value = outcome { return true }
         return false
     }
@@ -378,7 +464,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     public func seek(to time: TimeInterval) async {
         guard Self.isMusicRunning else { return }
         let source = Self.seekScript(seconds: time)
-        _ = await runScript(source, timeout: Self.seekTimeout) { _ in () }
+        _ = await runner.runScript(source, timeout: Self.seekTimeout) { _ in () }
     }
 
     /// Runs a trivial AppleScript against Music to trigger (or verify) the macOS Automation
@@ -390,7 +476,7 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
     /// appear during onboarding. Callers that want to avoid launching Music should check
     /// `isMusicRunning` first.
     public func requestAutomationAccess() async -> Bool {
-        let outcome = await runScript(Self.accessProbeScript, timeout: Self.accessRequestTimeout) { _ in true }
+        let outcome = await runner.runScript(Self.accessProbeScript, timeout: Self.accessRequestTimeout) { _ in true }
         if case .value = outcome { return true }
         return false
     }
@@ -538,10 +624,10 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         guard let item = list.atIndex(index) else { return 0 }
         if let text = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
             if let value = Int(text) { return value }
-            if let value = Double(text), value.isFinite { return Int(value) }
+            if let value = Double(text) { return Int(exactly: value.rounded(.towardZero)) ?? 0 }
         }
         let value = item.doubleValue
-        return value.isFinite ? Int(value) : 0
+        return Int(exactly: value.rounded(.towardZero)) ?? 0
     }
 
     private static func nonNegativeFinite(_ value: Double) -> Double {
@@ -549,146 +635,10 @@ public final class MusicBridge: MusicControlling, @unchecked Sendable {
         return max(0, value)
     }
 
-    // MARK: - Script execution engine
+    private let runner = AppleScriptRunner(label: "musicbridge")
 
-    /// Result of one AppleScript execution attempt.
-    enum ScriptOutcome<T: Sendable>: Sendable {
-        case value(T)
-        case failed(number: Int, message: String)
-        case timedOut
-    }
-
-    /// Serial gate state. Only touched on `stateQueue`.
-    private let stateQueue = DispatchQueue(label: "com.tunepresence.musicbridge.state")
-    /// Runs `NSAppleScript` calls. Concurrent on purpose: a hung call that has already timed out
-    /// must not prevent the next (fresh) call from running.
-    private let workerQueue = DispatchQueue(
-        label: "com.tunepresence.musicbridge.worker",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
-    /// Fires timeout timers.
-    private let timerQueue = DispatchQueue(label: "com.tunepresence.musicbridge.timer", qos: .userInitiated)
-
-    // The following three properties are confined to `stateQueue`.
-    private var generation: UInt64 = 0
-    private var isExecuting = false
-    private var pendingStarters: [() -> Void] = []
-
-    /// Runs `source` off the main thread, serialized with every other script of this bridge, and
-    /// hands the raw result descriptor to `parse` on the worker thread.
-    ///
-    /// - Returns: `.value` with the parsed result, `.failed` with the AppleScript error number and
-    ///   message, or `.timedOut` when `timeout` elapses first. Never throws, never blocks the caller
-    ///   longer than roughly `timeout` plus any time spent queued behind earlier calls.
-    func runScript<T: Sendable>(
-        _ source: String,
-        timeout: TimeInterval,
-        parse: @escaping @Sendable (NSAppleEventDescriptor) -> T
-    ) async -> ScriptOutcome<T> {
-        await withCheckedContinuation { (continuation: CheckedContinuation<ScriptOutcome<T>, Never>) in
-            stateQueue.async {
-                self.enqueue(source: source, timeout: timeout, parse: parse, continuation: continuation)
-            }
-        }
-    }
-
-    /// Convenience wrapper used by tests and diagnostics: runs an arbitrary AppleScript and returns
-    /// its textual result.
-    func runScriptReturningString(_ source: String, timeout: TimeInterval) async -> ScriptOutcome<String> {
-        await runScript(source, timeout: timeout) { descriptor in
-            descriptor.stringValue ?? ""
-        }
-    }
-
-    // MARK: Gate (all called on `stateQueue`)
-
-    private func enqueue<T: Sendable>(
-        source: String,
-        timeout: TimeInterval,
-        parse: @escaping @Sendable (NSAppleEventDescriptor) -> T,
-        continuation: CheckedContinuation<ScriptOutcome<T>, Never>
-    ) {
-        guard isExecuting else {
-            beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
-            return
-        }
-        pendingStarters.append { [weak self] in
-            guard let self else {
-                continuation.resume(returning: .timedOut)
-                return
-            }
-            self.beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
-        }
-    }
-
-    private func beginExecution<T: Sendable>(
-        source: String,
-        timeout: TimeInterval,
-        parse: @escaping @Sendable (NSAppleEventDescriptor) -> T,
-        continuation: CheckedContinuation<ScriptOutcome<T>, Never>
-    ) {
-        generation &+= 1
-        let token = generation
-        isExecuting = true
-
-        // The worker deliberately captures `self` strongly. It keeps the bridge alive until the
-        // script returns, so a late result is always routed through `finish`, which drops it when
-        // this execution has already timed out (token/generation check). Capturing weakly and
-        // resuming the continuation here when `self` was gone would resume a continuation that the
-        // timeout timer had already resumed — a fatal "resumed more than once" crash whenever a
-        // bridge was released while an abandoned script was still running.
-        workerQueue.async {
-            let outcome = Self.execute(source: source, parse: parse)
-            self.stateQueue.async {
-                self.finish(token: token, outcome: outcome, continuation: continuation)
-            }
-        }
-
-        timerQueue.asyncAfter(deadline: .now() + max(0.01, timeout)) { [weak self] in
-            guard let self else { return }
-            self.stateQueue.async {
-                self.finish(token: token, outcome: .timedOut, continuation: continuation)
-            }
-        }
-    }
-
-    private func finish<T: Sendable>(
-        token: UInt64,
-        outcome: ScriptOutcome<T>,
-        continuation: CheckedContinuation<ScriptOutcome<T>, Never>
-    ) {
-        // A late result from an execution that already timed out is stale and ignored; the
-        // continuation was resumed by the timeout and the gate has moved on (generation changed).
-        guard isExecuting, token == generation else { return }
-        isExecuting = false
-        continuation.resume(returning: outcome)
-        if !pendingStarters.isEmpty {
-            let startNext = pendingStarters.removeFirst()
-            startNext()
-        }
-    }
-
-    /// Compiles and runs a fresh `NSAppleScript` on the calling worker thread. This is the only
-    /// place an `NSAppleScript` is touched, and it never leaves that thread.
-    private static func execute<T: Sendable>(
-        source: String,
-        parse: @Sendable (NSAppleEventDescriptor) -> T
-    ) -> ScriptOutcome<T> {
-        guard let script = NSAppleScript(source: source) else {
-            return .failed(number: -1, message: "Unable to compile AppleScript source.")
-        }
-        var errorInfo: NSDictionary?
-        let descriptor = script.executeAndReturnError(&errorInfo)
-        if let errorInfo {
-            let rawNumber = errorInfo[NSAppleScript.errorNumber]
-            let number = (rawNumber as? NSNumber)?.intValue
-                ?? (rawNumber as? Int)
-                ?? Int((rawNumber as? String) ?? "")
-                ?? 0
-            let message = (errorInfo[NSAppleScript.errorMessage] as? String) ?? ""
-            return .failed(number: number, message: message)
-        }
-        return .value(parse(descriptor))
+    /// Internal diagnostic used to exercise the same timeout and serialization path in tests.
+    func runScriptReturningString(_ source: String, timeout: TimeInterval) async -> AppleScriptRunner.ScriptOutcome<String> {
+        await runner.runScript(source, timeout: timeout) { $0.stringValue ?? "" }
     }
 }

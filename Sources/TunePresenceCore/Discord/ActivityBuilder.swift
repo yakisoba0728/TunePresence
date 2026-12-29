@@ -25,6 +25,7 @@ public enum ActivityBuilder {
     public static let maxTextLength = 128
     public static let maxURLTextLength = 256
     public static let maxButtonURLLength = 512
+    private static let templatePattern = try? NSRegularExpression(pattern: "\\{(title|artist|albumArtist|album|year|device)\\}")
 
     /// Returns `nil` when nothing should be shown on Discord (stopped, or paused while hidden).
     public static func activity(
@@ -144,7 +145,7 @@ public enum ActivityBuilder {
             "device": device,
         ]
         let trimmedTemplate = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let regex = try? NSRegularExpression(pattern: "\\{(title|artist|albumArtist|album|year|device)\\}") else {
+        guard let regex = templatePattern else {
             return trimmedTemplate
         }
         let ns = trimmedTemplate as NSString
@@ -202,8 +203,10 @@ public enum ActivityBuilder {
             }
         }
         if style == .spotify || style == .both {
-            if let url = spotifySearchURL(title: nowPlaying.title, artist: nowPlaying.artist),
-               url.count <= maxButtonURLLength {
+            if nowPlaying.source == .spotify, let url = SpotifyLink.canonicalURL(nowPlaying.sourceURL) {
+                result.append(.init(label: "Listen on Spotify", url: url))
+            } else if let url = spotifySearchURL(title: nowPlaying.title, artist: nowPlaying.artist),
+                      url.count <= maxButtonURLLength {
                 result.append(.init(label: "Search on Spotify", url: url))
             }
         }

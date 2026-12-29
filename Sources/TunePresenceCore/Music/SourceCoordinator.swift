@@ -1,8 +1,5 @@
-import AppKit
 import Foundation
-import os
 
-/// Which bridge a selection refers to.
 public enum SelectedSource: Equatable, Sendable {
     case none
     case extensionBridge
@@ -11,9 +8,35 @@ public enum SelectedSource: Equatable, Sendable {
     case mediaRemote
 }
 
-/// Pure source-selection policy (unit-testable): playing beats paused; the extension is the most
-/// specific source, then Apple Music, Spotify, and finally the system Now Playing session.
+/// Playing beats paused. Within a group prefer a browser playback report, then direct
+/// desktop integrations, then the system session. Polling can stop at the first winner.
 public enum SourceSelector {
+    typealias Choice = (source: SelectedSource, snapshot: NowPlaying)
+
+    struct Candidates {
+        let preferences: SourcePreferences
+        private(set) var best: Choice?
+
+        init(_ preferences: SourcePreferences) {
+            self.preferences = preferences
+        }
+
+        var needsMore: Bool { best?.snapshot.state != .playing }
+
+        mutating func consider(_ snapshot: NowPlaying?, from source: SelectedSource, spotifyRunning: Bool = false) {
+            guard needsMore, let snapshot, snapshot.state != .stopped, preferences.allows(snapshot.source) else { return }
+            switch source {
+            case .extensionBridge: guard preferences.browserExtension else { return }
+            case .appleMusic: guard preferences.appleMusic else { return }
+            case .spotify: guard preferences.spotify, spotifyRunning else { return }
+            case .mediaRemote:
+                guard snapshot.source != .appleMusic, !(snapshot.source == .spotify && spotifyRunning) else { return }
+            case .none: return
+            }
+            if snapshot.state == .playing || best == nil { best = (source, snapshot) }
+        }
+    }
+
     public static func choose(
         preferences: SourcePreferences,
         extensionSnapshot: NowPlaying?,
@@ -22,45 +45,16 @@ public enum SourceSelector {
         systemSnapshot: NowPlaying?,
         spotifyRunning: Bool
     ) -> (source: SelectedSource, snapshot: NowPlaying)? {
-        var paused: (SelectedSource, NowPlaying)?
-
-        // 1. Browser extension (YouTube Music, Spotify Web, Tidal Web, other web players).
-        if let snapshot = extensionSnapshot, preferences.allows(snapshot.source) {
-            if snapshot.state == .playing { return (.extensionBridge, snapshot) }
-            paused = (.extensionBridge, snapshot)
-        }
-
-        // 2. Apple Music.
-        if preferences.appleMusic, let snapshot = appleMusicSnapshot {
-            if snapshot.state == .playing { return (.appleMusic, snapshot) }
-            if paused == nil { paused = (.appleMusic, snapshot) }
-        }
-
-        // 3. Spotify desktop.
-        if preferences.spotify, spotifyRunning, let snapshot = spotifySnapshot {
-            if snapshot.state == .playing { return (.spotify, snapshot) }
-            if paused == nil { paused = (.spotify, snapshot) }
-        }
-
-        // 4. System Now Playing (Tidal desktop, other players, browsers).
-        if let snapshot = systemSnapshot, preferences.allows(snapshot.source) {
-            let handledByAppleMusic = snapshot.source == .appleMusic && preferences.appleMusic
-            let handledBySpotify = snapshot.source == .spotify && preferences.spotify && spotifyRunning
-            if !handledByAppleMusic && !handledBySpotify {
-                if snapshot.state == .playing { return (.mediaRemote, snapshot) }
-                if paused == nil { paused = (.mediaRemote, snapshot) }
-            }
-        }
-
-        if let paused { return paused }
-        return nil
+        var candidates = Candidates(preferences)
+        candidates.consider(extensionSnapshot, from: .extensionBridge)
+        candidates.consider(appleMusicSnapshot, from: .appleMusic)
+        candidates.consider(spotifySnapshot, from: .spotify, spotifyRunning: spotifyRunning)
+        candidates.consider(systemSnapshot, from: .mediaRemote, spotifyRunning: spotifyRunning)
+        return candidates.best
     }
 }
 
-/// Polls every enabled music source, follows whichever one is playing, and routes transport
-/// commands to it. Apple Music and Spotify are read directly; Tidal and other desktop players come
-/// from the system Now Playing session; YouTube Music and web players arrive from the optional
-/// browser extension.
+/// Follows whichever enabled source is playing and routes transport commands to it.
 public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
     public let appleMusic: MusicBridge
     public let spotify: SpotifyBridge
@@ -69,25 +63,20 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
 
     private let preferencesProvider: @Sendable () -> SourcePreferences
     private let lock = NSLock()
-    private let logger = Logger(subsystem: "dev.tunepresence.app", category: "sources")
 
-    // Protected by `lock`.
-    private var active: (any MusicControlling)?
-    private var activeSupportsControl = true
-    private var appleMusicLastState: PlaybackState?
-    private var appleMusicNeedsPoll = true
-    private var appleMusicCached: NowPlaying?
-    private var spotifyLastState: PlaybackState?
-    private var spotifyCached: NowPlaying?
-    private var activeTrackKey: String?
-    private var appleMusicPollCounter = 0
-    private var spotifyPollCounter = 0
-    private var extensionListenerWanted = true
-    private var observers: [NSObjectProtocol] = []
+    private struct Route {
+        let source: any MusicControlling
+        let bridge: SelectedSource
+        let kind: MediaSourceKind
+        let key: String
+        let canControl: Bool
+    }
 
-    /// How often a paused Apple Music is re-checked (change notifications still refresh instantly).
-    static let pausedAppleMusicPollEvery = 5
-    static let pausedSpotifyPollEvery = 3
+    // All mutable state is accessed under lock. No lock is held across an await.
+    private var active: Route?
+    private var appleProbe = DesktopProbe()
+    private var spotifyProbe = DesktopProbe()
+    private var extensionListenerWanted: Bool
 
     public init(
         preferencesProvider: @escaping @Sendable () -> SourcePreferences = { SourcePreferences() },
@@ -100,227 +89,167 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         self.spotify = SpotifyBridge()
         self.mediaRemote = MediaRemoteBridge()
         self.extensionBridge = ExtensionBridge(port: extensionPort)
-
-        let center = DistributedNotificationCenter.default()
-        observers.append(center.addObserver(forName: MusicNotification.playerInfo, object: nil, queue: nil) { [weak self] _ in
-            guard let self else { return }
-            self.lock.lock()
-            self.appleMusicNeedsPoll = true
-            self.lock.unlock()
-        })
-        if startExtensionListener {
-            extensionBridge.start()
-        }
+        if startExtensionListener { extensionBridge.start() }
     }
 
-    deinit {
-        for observer in observers {
-            DistributedNotificationCenter.default().removeObserver(observer)
-        }
-        extensionBridge.stop()
-    }
-
-    // MARK: Status (for the UI)
+    deinit { extensionBridge.stop() }
 
     public var extensionStatus: ExtensionBridge.Status { extensionBridge.currentStatus }
     public var extensionConnectionInfo: ExtensionBridge.ConnectionInfo { extensionBridge.connectionInfo }
     public var extensionPort: UInt16 { extensionBridge.port }
     public var isMediaRemoteAvailable: Bool { mediaRemote.isAvailable }
 
-    /// The bridge that produced the most recent snapshot (nil when nothing is playing).
     public var activeSourceName: String? {
-        lock.lock()
-        defer { lock.unlock() }
-        switch active {
-        case is MusicBridge: return "Apple Music"
-        case is SpotifyBridge: return "Spotify"
-        case is MediaRemoteBridge: return "System"
-        case is ExtensionBridge: return "Extension"
+        switch lock.withLock({ active?.bridge }) {
+        case .appleMusic?: return "Apple Music"
+        case .spotify?: return "Spotify"
+        case .mediaRemote?: return "System"
+        case .extensionBridge?: return "Extension"
         default: return nil
         }
     }
 
-    // MARK: MusicControlling
-
     public func fetchNowPlaying() async -> NowPlaying? {
-        let preferences = preferencesProvider()
-        updateExtensionListener(preferences.browserExtension)
-
-        // Extension (in-memory; effectively free). Ignored entirely while the listener is off.
-        let extensionSnapshot: NowPlaying? = preferences.browserExtension ? await extensionBridge.fetchNowPlaying() : nil
-
-        // Apple Music (AppleScript, throttled while paused; change notifications wake it instantly).
-        // While throttled, the last real snapshot is reused so paused playback never flickers.
-        var appleMusicSnapshot: NowPlaying?
-        if preferences.appleMusic {
-            if shouldPollAppleMusic() {
-                appleMusicSnapshot = await appleMusic.fetchNowPlaying()
-                lock.lock()
-                appleMusicCached = appleMusicSnapshot
-                appleMusicLastState = appleMusicSnapshot?.state
-                appleMusicNeedsPoll = false
-                lock.unlock()
-            } else {
-                lock.lock()
-                appleMusicSnapshot = appleMusicCached
-                lock.unlock()
-            }
-        } else {
-            lock.lock()
-            appleMusicCached = nil
-            appleMusicLastState = nil
-            lock.unlock()
+        let prefs = preferencesProvider()
+        updateExtensionListener(prefs.browserExtension)
+        var candidates = SourceSelector.Candidates(prefs)
+        if prefs.browserExtension {
+            candidates.consider(await extensionBridge.fetchNowPlaying(), from: .extensionBridge)
+        }
+        if candidates.needsMore, prefs.appleMusic {
+            let sample = await desktopSnapshot(appleMusic, probe: \.appleProbe)
+            candidates.consider(sample, from: .appleMusic)
         }
 
-        // Spotify desktop app (AppleScript; skipped entirely when the app is not running).
-        let spotifyRunning = preferences.spotify && SpotifyBridge.isRunning
-        var spotifySnapshot: NowPlaying?
+        // A playing extension or Music.app wins unconditionally. Skip even the process check
+        // for Spotify, and skip the system framework while any higher-priority source plays.
+        let spotifyRunning = candidates.needsMore && prefs.spotify && SpotifyBridge.isRunning
         if spotifyRunning {
-            if shouldPollSpotify() {
-                spotifySnapshot = await spotify.fetchNowPlaying()
-                lock.lock()
-                spotifyCached = spotifySnapshot
-                spotifyLastState = spotifySnapshot?.state
-                lock.unlock()
-            } else {
-                lock.lock()
-                spotifySnapshot = spotifyCached
-                lock.unlock()
-            }
-        } else {
-            lock.lock()
-            spotifyCached = nil
-            spotifyLastState = nil
-            lock.unlock()
+            let sample = await desktopSnapshot(spotify, probe: \.spotifyProbe)
+            candidates.consider(sample, from: .spotify, spotifyRunning: true)
+        }
+        if candidates.needsMore, prefs.tidal || prefs.otherApps || prefs.youtubeMusic || (prefs.spotify && !spotifyRunning) {
+            let sample = await mediaRemote.fetchNowPlaying()
+            candidates.consider(sample, from: .mediaRemote, spotifyRunning: spotifyRunning)
         }
 
-        // System Now Playing (Tidal, other desktop players, browsers).
-        var systemSnapshot: NowPlaying?
-        if preferences.tidal || preferences.otherApps || preferences.youtubeMusic || preferences.spotify {
-            systemSnapshot = await mediaRemote.fetchNowPlaying()
-        }
-
-        guard let choice = SourceSelector.choose(
-            preferences: preferences,
-            extensionSnapshot: extensionSnapshot,
-            appleMusicSnapshot: appleMusicSnapshot,
-            spotifySnapshot: spotifySnapshot,
-            systemSnapshot: systemSnapshot,
-            spotifyRunning: spotifyRunning
-        ) else {
-            setActive(nil, supportsControl: true, trackKey: nil)
+        guard let choice = candidates.best, prefs == preferencesProvider() else {
+            lock.withLock { active = nil }
             return nil
         }
-
         let source: any MusicControlling
         switch choice.source {
         case .extensionBridge: source = extensionBridge
         case .appleMusic: source = appleMusic
         case .spotify: source = spotify
         case .mediaRemote: source = mediaRemote
-        case .none: source = appleMusic
+        case .none: return nil
         }
-        setActive(source, supportsControl: choice.source != .extensionBridge, trackKey: choice.snapshot.trackKey)
+        let route = Route(
+            source: source, bridge: choice.source, kind: choice.snapshot.source, key: choice.snapshot.trackKey,
+            canControl: choice.source != .extensionBridge && choice.snapshot.isControllable
+        )
+        lock.withLock { active = route }
         return choice.snapshot
     }
 
+    private func desktopSnapshot(
+        _ source: any DesktopPlayer,
+        probe: ReferenceWritableKeyPath<SourceCoordinator, DesktopProbe>
+    ) async -> NowPlaying? {
+        let cached = lock.withLock { self[keyPath: probe] }
+        let now = Date()
+        guard cached.needsRead(now: now) else { return cached.snapshot }
+        if let anchor = cached.anchor(now: now) {
+            switch await source.samplePosition(for: anchor) {
+            case .updated(let sample):
+                lock.withLock {
+                    self[keyPath: probe].record(sample, revision: cached.revision, now: Date(), full: false)
+                }
+                return sample
+            case .unavailable:
+                lock.withLock { self[keyPath: probe].invalidate() }
+                return nil
+            case .needsMetadata: break
+            }
+        }
+        let sample = await source.fetchNowPlaying()
+        lock.withLock { self[keyPath: probe].record(sample, revision: cached.revision, now: Date()) }
+        return sample
+    }
+
+    func invalidateDesktop(_ source: SelectedSource? = nil) {
+        lock.withLock {
+            if source == nil || source == .appleMusic { appleProbe.invalidate() }
+            if source == nil || source == .spotify { spotifyProbe.invalidate() }
+        }
+    }
+
+    private func currentRoute() -> Route? {
+        let preferences = preferencesProvider()
+        guard let route = lock.withLock({ active }), preferences.allows(route.kind),
+              route.bridge != .extensionBridge || preferences.browserExtension else { return nil }
+        return route
+    }
+
     public func fetchArtworkData() async -> Data? {
-        lock.lock()
-        let source = active
-        let key = activeTrackKey
-        lock.unlock()
-        guard let source else { return nil }
-        if let key { return await source.fetchArtworkData(for: key) }
-        return await source.fetchArtworkData()
+        guard let route = currentRoute() else { return nil }
+        return await fetchArtworkData(for: route.key)
     }
 
     public func fetchArtworkData(for trackKey: String) async -> Data? {
-        lock.lock()
-        let source = active
-        let key = activeTrackKey
-        lock.unlock()
-        guard let source, key == trackKey else { return nil }
-        return await source.fetchArtworkData(for: trackKey)
+        guard let route = currentRoute(), route.key == trackKey else { return nil }
+        let data = await route.source.fetchArtworkData(for: trackKey)
+        guard currentRoute()?.key == trackKey else { return nil }
+        return data
+    }
+
+    public func fetchLocalArtworkData(for trackKey: String) async -> Data? {
+        guard let route = currentRoute(), route.key == trackKey else { return nil }
+        let data = await route.source.fetchLocalArtworkData(for: trackKey)
+        guard currentRoute()?.key == trackKey else { return nil }
+        return data
     }
 
     public func send(_ command: PlaybackCommand) async {
-        guard let source = currentActive() else { return }
-        await source.send(command)
+        guard let route = currentRoute(), route.canControl else { return }
+        await route.source.send(command)
+        invalidateDesktop(route.bridge)
     }
 
     public func seek(to time: TimeInterval) async {
-        guard let source = currentActive() else { return }
-        await source.seek(to: time)
+        guard let route = currentRoute(), route.canControl else { return }
+        await route.source.seek(to: time)
+        invalidateDesktop(route.bridge)
     }
 
-    public func activeSourceSupportsControl() async -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return activeSupportsControl
-    }
+    public func activeSourceSupportsControl() async -> Bool { currentRoute()?.canControl ?? false }
 
     public func fetchActiveAirPlayDevices() async -> [String] {
-        await appleMusic.fetchActiveAirPlayDevices()
+        guard preferencesProvider().appleMusic else { return [] }
+        return await appleMusic.fetchActiveAirPlayDevices()
     }
 
     public func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] {
-        await appleMusic.fetchAirPlayDevices()
+        guard preferencesProvider().appleMusic else { return [] }
+        return await appleMusic.fetchAirPlayDevices()
     }
 
     @discardableResult
     public func selectAirPlayDevice(named name: String?) async -> Bool {
-        await appleMusic.selectAirPlayDevice(named: name)
+        guard preferencesProvider().appleMusic else { return false }
+        return await appleMusic.selectAirPlayDevice(named: name)
     }
 
-    // MARK: Internals
-
-    /// Starts or stops the loopback listener when the user turns the browser-extension option on/off.
-    private func updateExtensionListener(_ wanted: Bool) {
-        lock.lock()
-        let changed = extensionListenerWanted != wanted
-        extensionListenerWanted = wanted
-        lock.unlock()
-        guard changed else { return }
-        if wanted {
-            extensionBridge.start()
-        } else {
-            extensionBridge.stop()
-        }
-    }
-
-    private func setActive(_ source: (any MusicControlling)?, supportsControl: Bool, trackKey: String?) {
-        lock.lock()
-        active = source
-        activeSupportsControl = supportsControl
-        activeTrackKey = trackKey
-        lock.unlock()
-    }
-
-    private func currentActive() -> (any MusicControlling)? {
-        lock.lock()
-        defer { lock.unlock() }
-        return active
-    }
-
-    private func shouldPollAppleMusic() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        appleMusicPollCounter &+= 1
-        if appleMusicNeedsPoll { return true }
-        switch appleMusicLastState {
-        case .playing?: return true
-        case .paused?: return appleMusicPollCounter % Self.pausedAppleMusicPollEvery == 0
-        case .stopped?, nil: return true // Music may not be running at all; the bridge checks that cheaply.
-        }
-    }
-
-    private func shouldPollSpotify() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        spotifyPollCounter &+= 1
-        switch spotifyLastState {
-        case .paused?: return spotifyPollCounter % Self.pausedSpotifyPollEvery == 0
-        default: return true
+    func updateExtensionListener(_ wanted: Bool) {
+        lock.withLock {
+            guard extensionListenerWanted != wanted else { return }
+            extensionListenerWanted = wanted
+            if wanted {
+                extensionBridge.start()
+            } else {
+                extensionBridge.stop()
+            }
         }
     }
 }

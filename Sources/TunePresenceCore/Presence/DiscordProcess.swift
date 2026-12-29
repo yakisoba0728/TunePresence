@@ -22,16 +22,21 @@ public enum DiscordProcess {
     /// Whether one of the Discord clients currently appears in the workspace's running applications.
     @MainActor
     public static func isRunning() -> Bool {
-        isDiscordApplication(nil) || NSWorkspace.shared.runningApplications.contains(where: isDiscordApplication)
+        let apps = NSWorkspace.shared.runningApplications
+        // Inspect bundle IDs first. The fallbacks can touch the filesystem for every process.
+        if apps.contains(where: { $0.bundleIdentifier.map(bundleIdentifiers.contains) == true }) { return true }
+        return apps.contains(where: isDiscordApplication)
     }
 
-    /// Whether `application` (or a nil value, meaning "any running app") refers to a Discord client.
+    /// Whether the application belongs to a known Discord client.
     public static func isDiscordApplication(_ application: NSRunningApplication?) -> Bool {
         guard let application else { return false }
         if let bundleID = application.bundleIdentifier {
             if bundleIdentifiers.contains(bundleID) { return true }
-            // Catch variants such as com.hnc.Discord.helper or future official builds.
-            if bundleID.lowercased().hasPrefix("com.hnc.discord") { return true }
+            // A renderer or updater starting/stopping must not reset a healthy session.
+            if bundleID.lowercased().hasPrefix("com.hnc.discord") && bundleID.lowercased().contains(".helper") {
+                return false
+            }
         }
         if let name = application.localizedName, processNames.contains(name) { return true }
         if let executable = application.executableURL?.lastPathComponent, processNames.contains(executable) { return true }

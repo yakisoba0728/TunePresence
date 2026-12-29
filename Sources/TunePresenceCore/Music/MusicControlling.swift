@@ -1,15 +1,15 @@
 import Foundation
 
-/// Playback transport commands that can be forwarded to Apple Music.
+/// Playback transport commands for a controllable source.
 public enum PlaybackCommand: Sendable, Equatable {
     case playPause
     case next
     case previous
 }
 
-/// Abstraction over Apple Music (Music.app) so the presence logic can be tested with fakes.
+/// A playback source or a coordinator that routes requests to the active source.
 public protocol MusicControlling: Sendable {
-    /// Returns the current snapshot, or `nil` when Music is not running or has no current track.
+    /// Returns the current snapshot, or `nil` when there is no current track.
     func fetchNowPlaying() async -> NowPlaying?
 
     /// Returns the raw artwork data of the current track (PNG/JPEG), if available.
@@ -19,7 +19,10 @@ public protocol MusicControlling: Sendable {
     /// storing the new track's cover under the previous track's key).
     func fetchArtworkData(for trackKey: String) async -> Data?
 
-    /// Sends a transport command to Music.
+    /// Local artwork only, for private listening. No network request may be started by this call.
+    func fetchLocalArtworkData(for trackKey: String) async -> Data?
+
+    /// Sends a transport command to the active source.
     func send(_ command: PlaybackCommand) async
 
     /// Names of the AirPlay output devices that are currently active (excluding the Mac itself).
@@ -45,11 +48,18 @@ public extension MusicControlling {
         await fetchArtworkData()
     }
 
+    /// A bridge must explicitly opt in to local-only reads.
+    func fetchLocalArtworkData(for trackKey: String) async -> Data? { nil }
+
     /// Bridges that cannot query AirPlay return an empty array.
     func fetchActiveAirPlayDevices() async -> [String] { [] }
 
-    /// Bridges without AirPlay output control report no devices and refuse switching.
-    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] { [] }
+    /// Bridges that report only active outputs can still populate the combined query.
+    func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] {
+        await fetchActiveAirPlayDevices().map {
+            MusicBridge.AirPlayDevice(name: $0, kind: "unknown", isActive: true, isAvailable: true)
+        }
+    }
 
     @discardableResult
     func selectAirPlayDevice(named name: String?) async -> Bool { false }
@@ -65,6 +75,8 @@ public enum MusicNotification {
     /// Distributed notification posted by Music.app whenever playback state or track changes.
     /// User info keys include `Name`, `Artist`, `Album`, `Duration`, `Player State`, `Playback Rate`.
     public static let playerInfo = Notification.Name("com.apple.Music.playerInfo")
+    /// A wake-up hint only. Polling remains the fallback on clients without notifications.
+    static let spotifyPlayerInfo = Notification.Name("com.spotify.client.PlaybackStateChanged")
 }
 
 public enum MusicApp {

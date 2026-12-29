@@ -1,27 +1,16 @@
 import AppKit
 import Foundation
-import os
 
 /// AppleScript bridge to the Spotify desktop app (Spotify for Mac ships a scripting dictionary).
-public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
+public final class SpotifyBridge: DesktopPlayer, @unchecked Sendable {
     public static let bundleIdentifier = "com.spotify.client"
     public static let displayName = "Spotify"
     static let metadataTimeout: TimeInterval = 4
     static let commandTimeout: TimeInterval = 3
 
-    // Same gate design as MusicBridge: scripts run on a concurrent worker queue (so a hung script
-    // that already timed out never blocks the next call), serialized by a state queue, with the
-    // timeout starting when the script actually begins executing.
-    private let stateQueue = DispatchQueue(label: "com.tunepresence.spotifybridge.state")
-    private let workerQueue = DispatchQueue(label: "com.tunepresence.spotifybridge.worker", qos: .userInitiated, attributes: .concurrent)
-    private let timerQueue = DispatchQueue(label: "com.tunepresence.spotifybridge.timer", qos: .userInitiated)
+    private let runner = AppleScriptRunner(label: "spotifybridge")
     private let lock = NSLock()
-    private var cachedArtworkURL: String?
-    // Confined to `stateQueue`:
-    private var generation: UInt64 = 0
-    private var isExecuting = false
-    private var pendingStarters: [() -> Void] = []
-    private let logger = Logger(subsystem: "dev.tunepresence.app", category: "spotify")
+    private var lastTrack: NowPlaying?
 
     public init() {}
 
@@ -94,6 +83,31 @@ public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
     end timeout
     """
 
+    static let positionScript = """
+    with timeout of 3 seconds
+        tell application "Spotify"
+            set stateText to (player state as text)
+            if stateText is not "playing" then return {stateText}
+            set trackIdentity to (spotify url of current track as text)
+            return {stateText, trackIdentity, (player position as real)}
+        end tell
+    end timeout
+    """
+
+    func samplePosition(for previous: NowPlaying) async -> DesktopSample {
+        let identity = previous.sourceURL ?? ""
+        guard !identity.isEmpty else { return .needsMetadata }
+        guard Self.isRunning else { return .unavailable }
+        let result = await runner.runScript(Self.positionScript, timeout: 4) {
+            DesktopSample.parse($0, previous: previous, identity: identity, now: Date())
+        }
+        switch result {
+        case .value(let sample): return sample
+        case .failed: return .needsMetadata
+        case .timedOut: return .unavailable
+        }
+    }
+
     static let playPauseScript = """
     with timeout of 3 seconds
         tell application "Spotify" to playpause
@@ -125,28 +139,32 @@ public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
     // MARK: MusicControlling
 
     public func fetchNowPlaying() async -> NowPlaying? {
-        guard Self.isRunning else { return nil }
-        guard let descriptor = await run(Self.metadataScript, timeout: Self.metadataTimeout) else { return nil }
-        let snapshot = Self.parseNowPlaying(from: descriptor, sampledAt: Date())
-        if let snapshot {
-            // Always overwrite (including with nil) so a previous track's cover never leaks through.
-            lock.lock()
-            cachedArtworkURL = snapshot.artworkURL
-            lock.unlock()
+        var sample: NowPlaying?
+        if Self.isRunning {
+            let result = await runner.runScript(Self.metadataScript, timeout: Self.metadataTimeout) {
+                Self.parseNowPlaying(from: $0, sampledAt: Date())
+            }
+            if case .value(let value) = result { sample = value }
         }
-        return snapshot
+        lock.withLock { lastTrack = sample }
+        return sample
     }
 
     public func fetchArtworkData() async -> Data? {
         guard Self.isRunning else { return nil }
-        var urlString: String?
-        lock.lock()
-        urlString = cachedArtworkURL
-        lock.unlock()
-        if urlString == nil, let descriptor = await run(Self.artworkURLScript, timeout: 3) {
-            urlString = SafeURL.validate(descriptor.stringValue)
+        if let url = lock.withLock({ lastTrack?.artworkURL }) {
+            return await SafeImageDownloader.data(from: url, maxBytes: 8 * 1024 * 1024)
         }
-        return await SafeImageDownloader.data(from: urlString, maxBytes: 8 * 1024 * 1024)
+        let result = await runner.runScript(Self.artworkURLScript, timeout: 3) { SafeURL.validate($0.stringValue) }
+        guard case .value(let url?) = result else { return nil }
+        return await SafeImageDownloader.data(from: url, maxBytes: 8 * 1024 * 1024)
+    }
+
+    public func fetchArtworkData(for trackKey: String) async -> Data? {
+        guard let track = lock.withLock({ lastTrack }), track.trackKey == trackKey, let url = track.artworkURL else { return nil }
+        let data = await SafeImageDownloader.data(from: url, maxBytes: 8 * 1024 * 1024)
+        guard lock.withLock({ lastTrack?.trackKey }) == trackKey else { return nil }
+        return data
     }
 
     public func send(_ command: PlaybackCommand) async {
@@ -157,12 +175,12 @@ public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
         case .next: source = Self.nextTrackScript
         case .previous: source = Self.previousTrackScript
         }
-        _ = await run(source, timeout: Self.commandTimeout)
+        _ = await runner.runScript(source, timeout: Self.commandTimeout) { _ in () }
     }
 
     public func seek(to time: TimeInterval) async {
         guard Self.isRunning else { return }
-        _ = await run(Self.seekScript(seconds: time), timeout: Self.commandTimeout)
+        _ = await runner.runScript(Self.seekScript(seconds: time), timeout: Self.commandTimeout) { _ in () }
     }
 
     // MARK: Parsing (pure, unit-testable)
@@ -186,7 +204,8 @@ public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
         let duration = rawDuration > 0 ? min(rawDuration / 1000, 86_400) : 0
         var position = max(0, finite(descriptor.atIndex(6)?.doubleValue ?? 0))
         if duration > 0 { position = min(position, duration) }
-        let trackURL = validHTTPS(descriptor.atIndex(7)?.stringValue)
+        let rawTrack = descriptor.atIndex(7)?.stringValue
+        let trackURL = SpotifyLink.canonicalURL(rawTrack) ?? validHTTPS(rawTrack)
         let artworkURL = validHTTPS(descriptor.atIndex(8)?.stringValue)
         let trackID: String
         if let trackURL, let last = URL(string: trackURL)?.lastPathComponent, !last.isEmpty {
@@ -218,93 +237,24 @@ public final class SpotifyBridge: MusicControlling, @unchecked Sendable {
     private static func validHTTPS(_ value: String?) -> String? {
         SafeURL.validate(value)
     }
-
-    // MARK: Execution
-
-    /// Runs an AppleScript off the main thread, serialized with other Spotify scripts, returning
-    /// nil on error or when `timeout` elapses after the script started executing.
-    private func run(_ source: String, timeout: TimeInterval) async -> NSAppleEventDescriptor? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<NSAppleEventDescriptor?, Never>) in
-            let gate = OnceGate<NSAppleEventDescriptor?>(continuation)
-            stateQueue.async {
-                self.enqueue(source: source, timeout: timeout, gate: gate)
-            }
-        }
-    }
-
-    // MARK: Gate (stateQueue only)
-
-    private func enqueue(source: String, timeout: TimeInterval, gate: OnceGate<NSAppleEventDescriptor?>) {
-        guard isExecuting else {
-            beginExecution(source: source, timeout: timeout, gate: gate)
-            return
-        }
-        pendingStarters.append { [weak self] in
-            guard let self else {
-                gate.resume(nil)
-                return
-            }
-            self.beginExecution(source: source, timeout: timeout, gate: gate)
-        }
-    }
-
-    private func beginExecution(source: String, timeout: TimeInterval, gate: OnceGate<NSAppleEventDescriptor?>) {
-        generation &+= 1
-        let token = generation
-        isExecuting = true
-
-        workerQueue.async { [weak self] in
-            let result = Self.execute(source)
-            guard let self else {
-                gate.resume(result)
-                return
-            }
-            self.stateQueue.async {
-                self.finish(token: token, result: result, gate: gate)
-            }
-        }
-        timerQueue.asyncAfter(deadline: .now() + max(0.01, timeout)) { [weak self] in
-            guard let self else { return }
-            self.stateQueue.async {
-                self.finish(token: token, result: nil, gate: gate)
-            }
-        }
-    }
-
-    private func finish(token: UInt64, result: NSAppleEventDescriptor?, gate: OnceGate<NSAppleEventDescriptor?>) {
-        // A late result from an execution that already timed out is stale and ignored.
-        guard isExecuting, token == generation else { return }
-        isExecuting = false
-        gate.resume(result)
-        if !pendingStarters.isEmpty {
-            let startNext = pendingStarters.removeFirst()
-            startNext()
-        }
-    }
-
-    private static func execute(_ source: String) -> NSAppleEventDescriptor? {
-        guard let script = NSAppleScript(source: source) else { return nil }
-        var error: NSDictionary?
-        let result = script.executeAndReturnError(&error)
-        guard error == nil, result.descriptorType != 0 else { return nil }
-        return result
-    }
 }
 
-/// Resumes a continuation exactly once even when both the work item and the timeout fire.
-final class OnceGate<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Never>?
-
-    init(_ continuation: CheckedContinuation<T, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume(_ value: T) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: value)
+enum SpotifyLink {
+    /// Keep an exact track/episode when available, discarding sharing query parameters.
+    /// Playlist and album pages are not evidence of the current track, so use search for those.
+    static func canonicalURL(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let parts: [Substring]
+        if value.hasPrefix("spotify:") {
+            parts = Array(value.split(separator: ":").dropFirst())
+        } else {
+            guard let url = URL(string: value), url.scheme?.lowercased() == "https",
+                  url.host?.lowercased() == "open.spotify.com" else { return nil }
+            let path = url.path.split(separator: "/")
+            parts = Array(path.first?.hasPrefix("intl-") == true ? path.dropFirst() : path[...])
+        }
+        guard parts.count == 2, ["track", "episode"].contains(String(parts[0])),
+              parts[1].utf8.count == 22, parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return "https://open.spotify.com/\(parts[0])/\(parts[1])"
     }
 }

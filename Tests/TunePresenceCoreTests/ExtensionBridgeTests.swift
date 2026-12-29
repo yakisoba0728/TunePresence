@@ -310,3 +310,43 @@ final class SafeURLTests: XCTestCase {
         XCTAssertNil(SafeURL.validate("javascript:alert(1)"))
     }
 }
+
+extension ExtensionBridgeTests {
+    private final class Events: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func record() { lock.withLock { count += 1 } }
+        var value: Int { lock.withLock { count } }
+    }
+
+    func testHeartbeatDoesNotWakeOtherBridgesButSeeksAndStateChangesDo() async {
+        let events = Events()
+        let bridge = ExtensionBridge()
+        bridge.setPlaybackHandler { events.record() }
+        let now = Date()
+        var update = ExtensionBridge.Payload(title: "One", duration: 200, position: 3, state: "playing")
+        bridge.ingest(update, receivedAt: now)
+        update.position = 5
+        bridge.ingest(update, receivedAt: now.addingTimeInterval(2))
+        XCTAssertEqual(events.value, 1)
+        update.position = 61
+        bridge.ingest(update, receivedAt: now.addingTimeInterval(3))
+        update.state = "paused"
+        bridge.ingest(update, receivedAt: now.addingTimeInterval(4))
+        XCTAssertEqual(events.value, 3)
+        bridge.ingest(update, receivedAt: now.addingTimeInterval(12))
+        XCTAssertEqual(events.value, 3)
+        update.state = "stopped"
+        bridge.ingest(update, receivedAt: now.addingTimeInterval(13))
+        XCTAssertEqual(events.value, 4)
+    }
+
+    func testStoppingListenerDropsThePreviousSessionImmediately() async {
+        let bridge = ExtensionBridge()
+        bridge.ingest(.init(title: "Old", state: "paused"))
+        bridge.stop()
+        let track = await bridge.fetchNowPlaying()
+        XCTAssertNil(track)
+        XCTAssertNil(bridge.connectionInfo.lastUpdate)
+    }
+}
