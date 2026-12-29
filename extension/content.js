@@ -364,14 +364,8 @@
 
   /** A stable per-track identifier (used by the app to detect track changes and cache artwork). */
   function makeTrackID(metadata) {
-    if (source === 'youtube-music') {
-      let videoID = '';
-      try { videoID = new URLSearchParams(location.search).get('v') || ''; } catch { videoID = ''; }
-      if (videoID) return 'youtube-music:' + videoID;
-    }
-    // Always derive the id from the playing track's metadata. A /track/<id> pathname is not a
-    // reliable identity either: autoplay or radio can move playback on without changing the URL,
-    // which would leave artwork and links pointing at the previous song.
+    // Autoplay can update the title before or after YouTube's ?v= or a /track/ link changes.
+    // Keep the link in payload.url so navigation alone never changes the artwork cache key.
     return source + ':' + [metadata.title, metadata.artist, metadata.album].join('|').toLowerCase();
   }
 
@@ -467,6 +461,7 @@
   let timerId = null;
   let suspended = false;
   let eventPending = false;
+  let settleAt = 0;
   let lastSignature = '';
   let lastSentAt = 0;
   let lastSentPosition = null;
@@ -512,7 +507,7 @@
     // MediaSession-only players can change without a DOM media event. Keep a slower fallback
     // check while paused, even if the tab is in the background.
     const checkInterval = playing ? PLAYING_HEARTBEAT_MS : IDLE_CHECK_MS;
-    return Math.max(50, Math.min(checkInterval, heartbeat - (now - lastSentAt)));
+    return Math.ceil(Math.min(checkInterval, heartbeat - (now - lastSentAt)));
   }
 
   function cancelTimer() {
@@ -522,7 +517,6 @@
   }
 
   function tick() {
-    const fromEvent = eventPending;
     cancelTimer();
     if (suspended) return;
     if (!isContextAlive()) {
@@ -531,8 +525,13 @@
     }
     let delay = PLAYING_HEARTBEAT_MS;
     try { delay = poll(); } catch { /* a mid-render DOM read can fail; retry without clearing the track */ }
-    // Give Media Session one more chance to settle before slowing down in a paused or idle tab.
-    if (fromEvent && delay > PLAYING_HEARTBEAT_MS) delay = MEDIA_SETTLE_MS;
+    // During autoplay the first read can still describe the previous song. Share one timer
+    // with the heartbeat, keeping the settling read even if a heartbeat falls due first.
+    if (settleAt) {
+      const remaining = Math.ceil(settleAt - performance.now());
+      if (remaining > 0) delay = Math.min(delay, remaining);
+      else settleAt = 0;
+    }
     timerId = setTimeout(tick, delay);
   }
 
@@ -542,12 +541,14 @@
     if (suspended || eventPending) return;
     cancelTimer();
     eventPending = true;
+    settleAt = performance.now() + MEDIA_SETTLE_MS;
     timerId = setTimeout(tick, 0);
   }
 
   function onPageHide() {
     suspended = true;
     cancelTimer();
+    settleAt = 0;
     reportStopped();
   }
 

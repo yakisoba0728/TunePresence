@@ -297,3 +297,71 @@ test('a silent playing owner still expires before the app staleness timeout', as
   await report(2, 'playing');
   assert.equal(posts.at(-1).title, 'Tab 2');
 });
+
+test('a playing event burst gets one settling read for the next song on all three sites', () => {
+  for (const host of ['music.youtube.com', 'open.spotify.com', 'listen.tidal.com']) {
+    const { time, stats, messages, document, session } = content({ host });
+    document.dispatch('loadedmetadata');
+    document.dispatch('durationchange');
+    document.dispatch('play');
+    time.advance(100);
+    assert.equal(stats.scans, 2);
+    assert.equal(messages.length, 1);
+    session.metadata = { ...track, title: 'Next song', artwork: [{ src: 'https://example.org/next.jpg' }] };
+    time.advance(400);
+    const next = messages.at(-1).payload;
+    assert.equal(next.title, 'Next song');
+    assert.equal(next.artworkURL, 'https://example.org/next.jpg');
+    assert.notEqual(next.trackID, messages[0].payload.trackID, 'autoplay can leave the URL unchanged');
+    assert.equal(messages.at(-1).at, 500);
+    time.advance(6000);
+    assert.equal(stats.scans, 6, 'normal polling resumes after a single extra scan');
+    assert.equal(stats.domReads, 0);
+    assert.deepEqual(messages.map(message => message.at), [0, 500, 2500, 4500, 6500]);
+    assert.equal(time.pending(), 1);
+  }
+});
+
+test('a heartbeat due during the settling window stays punctual and preserves the late read', () => {
+  const { time, session, document, messages } = content();
+  time.advance(1999);
+  document.dispatch('loadedmetadata');
+  time.advance(1);
+  assert.equal(messages.at(-1).at, 2000);
+  time.advance(200);
+  session.metadata.title = 'Late title';
+  time.advance(299);
+  assert.equal(messages.at(-1).payload.title, 'Late title');
+  assert.equal(messages.at(-1).at, 2499);
+  assert.equal(time.pending(), 1);
+});
+
+test('YouTube Music watch links can lead or follow playback without changing the same song’s identity', () => {
+  const time = clock();
+  const location = new URL('https://music.youtube.com/watch?v=first&list=demo');
+  const session = { metadata: { ...track }, playbackState: 'playing' };
+  const payloads = [];
+  loadScript('content.js', {
+    ...time, location, window: events(), document: { ...events(), querySelectorAll: () => [] },
+    navigator: { mediaSession: session },
+    chrome: { runtime: { id: 'test', sendMessage: message => payloads.push(message.payload) } },
+  });
+  assert.equal(payloads[0].url, location.href);
+  location.searchParams.set('v', 'second');
+  time.advance(2000);
+  assert.equal(payloads.at(-1).trackID, payloads[0].trackID);
+  session.metadata.title = 'Second song';
+  time.advance(2000);
+  const second = payloads.at(-1);
+  assert.notEqual(second.trackID, payloads[0].trackID);
+  assert.equal(second.url, location.href);
+
+  session.metadata.title = 'Third song';
+  time.advance(2000);
+  const third = payloads.at(-1);
+  assert.notEqual(third.trackID, second.trackID);
+  location.searchParams.set('v', 'third');
+  time.advance(2000);
+  assert.equal(payloads.at(-1).trackID, third.trackID);
+  assert.equal(payloads.at(-1).url, location.href);
+});
