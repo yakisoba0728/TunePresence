@@ -100,7 +100,7 @@ final class ArtworkStore {
                 }
                 guard !Task.isCancelled, self?.activeKey == key else { return }
                 if let result {
-                    self?.store(NSImage(cgImage: result, size: .zero), for: key)
+                    self?.store(result, for: key)
                     break
                 }
                 if attempt == 0, self?.fallbackURL == url {
@@ -130,8 +130,11 @@ final class ArtworkStore {
         return image
     }
 
-    private func store(_ image: NSImage, for key: String) {
-        let derived = Self.makeBackdrop(from: image)
+    private func store(_ frame: CGImage, for key: String) {
+        let size = NSSize(width: CGFloat(frame.width) / 2, height: CGFloat(frame.height) / 2)
+        let image = NSImage(cgImage: frame, size: size)
+        image.cacheMode = .never
+        let derived = Self.makeBackdrop(from: frame)
         covers[key] = Cover(image: image, backdrop: derived?.backdrop, palette: derived?.palette ?? .fallback)
         order.append(key)
         while order.count > Self.capacity { covers[order.removeFirst()] = nil }
@@ -153,7 +156,7 @@ final class ArtworkStore {
 
     /// Downscales the artwork to a 20x20 bitmap: upscaled again it becomes a smooth colour wash,
     /// and its pixels are sampled to derive the panel's accent colours.
-    private static func makeBackdrop(from image: NSImage) -> (backdrop: NSImage, palette: AccentPalette)? {
+    private static func makeBackdrop(from image: CGImage) -> (backdrop: NSImage, palette: AccentPalette)? {
         let side = 20
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -167,13 +170,9 @@ final class ArtworkStore {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        if let context = NSGraphicsContext(bitmapImageRep: rep) {
-            NSGraphicsContext.current = context
-            context.imageInterpolation = .high
-            image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
-        }
-        NSGraphicsContext.restoreGraphicsState()
+        guard let context = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         let small = NSImage(size: NSSize(width: side, height: side))
         small.addRepresentation(rep)
         return (small, palette(from: rep))

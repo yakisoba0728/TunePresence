@@ -325,7 +325,7 @@ final class AppModel {
 
     /// Asks GitHub for the latest release. Automatic checks reuse a recent result; `force` always asks.
     func checkForUpdates(force: Bool) async {
-        guard settings.hasCompletedOnboarding, force || settings.checkForUpdatesAutomatically else { return }
+        guard settings.hasCompletedOnboarding, coordinator != nil, force || settings.checkForUpdatesAutomatically else { return }
         guard updateInstallPhase != .installing, updateState != .checking else { return }
         if !force, let last = lastUpdateCheckAt, Date().timeIntervalSince(last) < Self.updateCheckInterval {
             return

@@ -22,6 +22,7 @@ final class DemoMusic: MusicControlling, @unchecked Sendable {
 
     func fetchNowPlaying() async -> NowPlaying? { snapshot }
     func fetchArtworkData() async -> Data? { artworkData }
+    func fetchLocalArtworkData(for trackKey: String) async -> Data? { artworkData }
     func send(_ command: PlaybackCommand) async {}
     func fetchActiveAirPlayDevices() async -> [String] { airPlayDevices }
     func fetchAirPlayDevices() async -> [MusicBridge.AirPlayDevice] { airPlayDeviceList }
@@ -44,7 +45,7 @@ actor DemoDiscord: DiscordIPCServicing {
     private(set) var connected = false
     func connect() async throws -> DiscordUser? {
         connected = true
-        return DiscordUser(id: "1", username: "yakihyuk0728", globalName: "! Yakisoba")
+        return DiscordUser(id: "1", username: "demo", globalName: "Demo")
     }
     var isConnected: Bool { connected }
     func setActivity(_ activity: DiscordActivity?) async throws {}
@@ -70,258 +71,125 @@ enum SnapshotRenderer {
     }
 
     private static func render(variant: String, to directory: URL) async {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // Use the real app icon for snapshot renders when running the bare debug binary.
-        let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let iconURL = packageRoot.appendingPathComponent("Resources/AppIcon.icns")
-        if let icon = NSImage(contentsOf: iconURL) {
+        if variant == "locales" {
+            for language in [AppLanguage.japanese, .german, .arabic, .french] {
+                await render(variant: "locale-" + language.rawValue, to: directory)
+            }
+            return
+        }
+
+        let language = variant.hasPrefix("locale-") ? AppLanguage(rawValue: String(variant.dropFirst(7))) : .english
+        guard let language, variant.hasPrefix("locale-")
+                || ["playing", "paused", "blue", "airplay", "empty", "settings", "welcome", "youtube", "private", "spotify"].contains(variant)
+        else { fail("Unknown snapshot variant " + variant) }
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { fail(error.localizedDescription) }
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        if let icon = NSImage(contentsOf: root.appendingPathComponent("Resources/AppIcon.icns")) {
             NSApp.applicationIconImage = icon
         }
 
-        let suiteName = "dev.tunepresence.snapshot.\(variant)"
-        UserDefaults.standard.removePersistentDomain(forName: suiteName)
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let suiteName = "dev.tunepresence.snapshot." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suiteName) else { fail("Cannot isolate snapshot preferences") }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        settings.language = language
+        settings.sharingEnabled = variant != "private"
+        settings.presence.mentionAirPlayDevice = variant == "airplay"
 
-        let cover = DemoArtwork.makeCoverPNG()
-        let sampled = Date()
-        let playing = NowPlaying(
-            title: "Ticking Away",
-            artist: "VALORANT Music, Grabbitz & bbno$",
-            album: "Ticking Away - Single",
-            duration: 205,
-            position: 42,
-            state: .playing,
-            trackID: "DEMO-1",
-            sampledAt: sampled
+        let ocean = variant == "blue" || variant == "spotify"
+        let cover = DemoArtwork.makeCoverPNG(style: ocean ? .ocean : .sunset)
+        var track = NowPlaying(
+            title: ocean ? "Hype Boy" : "Ticking Away",
+            artist: ocean ? "NewJeans" : "VALORANT Music, Grabbitz & bbno$",
+            album: ocean ? "NewJeans 1st EP 'New Jeans'" : "Ticking Away - Single",
+            duration: ocean ? 179 : 205,
+            position: variant == "paused" ? 114 : 42,
+            state: variant == "paused" ? .paused : .playing,
+            trackID: "DEMO-1"
         )
+        if variant == "youtube" {
+            track.title = "Ditto"
+            track.artist = "NewJeans"
+            track.album = "OMG"
+            track.source = .youtubeMusic
+            track.sourceURL = "https://music.youtube.com/"
+            track.isControllable = false
+        } else if variant == "spotify" {
+            track.source = .spotify
+            track.sourceURL = "https://open.spotify.com/"
+        }
+
         let artwork = ResolvedArtwork(
-            imageURL: "https://is1-ssl.mzstatic.com/image/thumb/demo/600x600bb.jpg",
-            trackViewURL: "https://music.apple.com/us/album/ticking-away-single/1697933604?i=1697933607",
-            artistViewURL: "https://music.apple.com/us/artist/valorant-music/1697933605",
-            collectionViewURL: "https://music.apple.com/us/album/ticking-away-single/1697933604"
+            imageURL: "https://example.com/demo.jpg",
+            trackViewURL: "https://music.apple.com/"
         )
-
-        switch variant {
-        case "paused":
-            var paused = playing
-            paused.state = .paused
-            paused.position = 114
-            let settings = AppSettings(defaults: defaults)
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: paused, artworkData: cover),
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-            try? await Task.sleep(for: .milliseconds(500))
-            snapshot(PopoverView().environment(model), name: "popover-paused-dark.png", in: directory, appearance: .darkAqua)
-            snapshot(PopoverView().environment(model), name: "popover-paused-light.png", in: directory, appearance: .aqua)
-        case "empty":
-            let settings = AppSettings(defaults: defaults)
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: nil, artworkData: nil),
-                catalog: DemoCatalog(result: nil),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { false }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(500))
-            snapshot(PopoverView().environment(model), name: "popover-empty-dark.png", in: directory, appearance: .darkAqua)
-            snapshot(PopoverView().environment(model), name: "popover-empty-light.png", in: directory, appearance: .aqua)
-        case "settings":
-            let settings = AppSettings(defaults: defaults)
-            settings.hasCompletedOnboarding = true
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: playing, artworkData: cover),
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(900))
-            model.updateState = .available(UpdateRelease(
-                version: "1.5.0",
-                tagName: "v1.5.0",
-                releaseURL: URL(string: "https://github.com/yakisoba0728/TunePresence/releases/tag/v1.5.0")!,
-                downloadURL: URL(string: "https://github.com/yakisoba0728/TunePresence/releases/download/v1.5.0/TunePresence-1.5.0.zip")!,
-                notes: nil,
-                publishedAt: Date()
-            ))
-            for tab in [SettingsTab.general, .sources, .presence, .artwork, .advanced, .about] {
-                snapshot(SettingsView(initialTab: tab).environment(model), name: "settings-\(tab.rawValue)-dark.png", in: directory, appearance: .darkAqua)
-            }
-            snapshot(SettingsView(initialTab: .general).environment(model), name: "settings-general-light.png", in: directory, appearance: .aqua)
-            snapshot(SettingsView(initialTab: .presence).environment(model), name: "settings-presence-light.png", in: directory, appearance: .aqua)
-        case "welcome":
-            let settings = AppSettings(defaults: defaults)
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: playing, artworkData: cover),
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome.png", in: directory, appearance: .darkAqua)
-        case "blue":
-            let oceanCover = DemoArtwork.makeCoverPNG(style: .ocean)
-            let blue = NowPlaying(
-                title: "Hype Boy",
-                artist: "NewJeans",
-                album: "NewJeans 1st EP 'New Jeans'",
-                duration: 179,
-                position: 52,
-                state: .playing,
-                trackID: "DEMO-BLUE",
-                sampledAt: Date()
-            )
-            let blueArtwork = ResolvedArtwork(
-                imageURL: "https://is1-ssl.mzstatic.com/image/thumb/demo-blue/600x600bb.jpg",
-                trackViewURL: "https://music.apple.com/us/album/hype-boy/1700386425?i=1700386432",
-                artistViewURL: "https://music.apple.com/us/artist/newjeans/1601051694",
-                collectionViewURL: "https://music.apple.com/us/album/newjeans-1st-ep-new-jeans/1700386425"
-            )
-            let settings = AppSettings(defaults: defaults)
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: blue, artworkData: oceanCover),
-                catalog: DemoCatalog(result: blueArtwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-            try? await Task.sleep(for: .milliseconds(500))
-            snapshot(PopoverView().environment(model), name: "popover-blue-dark.png", in: directory, appearance: .darkAqua)
-            snapshot(PopoverView().environment(model), name: "popover-blue-light.png", in: directory, appearance: .aqua)
-        case "youtube":
-            var yt = playing
-            yt.title = "Ditto"
-            yt.artist = "NewJeans"
-            yt.album = "OMG"
-            yt.trackID = "yt-demo"
-            yt.source = .youtubeMusic
-            yt.sourceName = "YouTube Music"
-            yt.sourceURL = "https://music.youtube.com/watch?v=abc123"
-            yt.isControllable = false
-            let settings = AppSettings(defaults: defaults)
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: yt, artworkData: cover),
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-            try? await Task.sleep(for: .milliseconds(500))
-            snapshot(PopoverView().environment(model), name: "popover-youtube-dark.png", in: directory, appearance: .darkAqua)
-        case _ where variant.hasPrefix("locale-"):
-            let code = String(variant.dropFirst("locale-".count))
-            if let language = AppLanguage(rawValue: code) {
-                let settings = AppSettings(defaults: UserDefaults(suiteName: "dev.tunepresence.snapshot.\(language.rawValue)") ?? defaults)
-                settings.language = language
-                settings.hasCompletedOnboarding = true
-                let model = AppModel(
-                    settings: settings,
-                    music: DemoMusic(snapshot: playing, artworkData: cover),
-                    catalog: DemoCatalog(result: artwork),
-                    uploader: DemoUploader(),
-                    discordClient: DemoDiscord(),
-                    musicRunning: { true },
-                    discordRunning: { true }
-                )
-                model.controller.start()
-                try? await Task.sleep(for: .milliseconds(900))
-                model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-                try? await Task.sleep(for: .milliseconds(400))
-                snapshot(PopoverView().environment(model), name: "popover-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
-                snapshot(SettingsView(initialTab: .general).environment(model), name: "settings-general-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
-            }
-        case "locales":
-            for language in [AppLanguage.japanese, .german, .arabic, .french] {
-                let settings = AppSettings(defaults: UserDefaults(suiteName: "dev.tunepresence.snapshot.\(language.rawValue)") ?? defaults)
-                settings.language = language
-                settings.hasCompletedOnboarding = true
-                let model = AppModel(
-                    settings: settings,
-                    music: DemoMusic(snapshot: playing, artworkData: cover),
-                    catalog: DemoCatalog(result: artwork),
-                    uploader: DemoUploader(),
-                    discordClient: DemoDiscord(),
-                    musicRunning: { true },
-                    discordRunning: { true }
-                )
-                model.controller.start()
-                try? await Task.sleep(for: .milliseconds(900))
-                model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-                try? await Task.sleep(for: .milliseconds(400))
-                snapshot(PopoverView().environment(model), name: "popover-\(language.rawValue)-dark.png", in: directory, appearance: .darkAqua)
-            }
-        case "airplay":
-            let settings = AppSettings(defaults: defaults)
-            settings.presence.mentionAirPlayDevice = true
-            let music = DemoMusic(snapshot: playing, artworkData: cover)
+        let music = DemoMusic(snapshot: variant == "empty" ? nil : track, artworkData: cover)
+        if variant == "airplay" {
             music.airPlayDevices = ["Bedroom"]
             music.airPlayDeviceList = [
-                MusicBridge.AirPlayDevice(name: "Yakisoba’s MacBook Pro", kind: "computer", isActive: false, isAvailable: true),
-                MusicBridge.AirPlayDevice(name: "Living Room", kind: "Apple TV", isActive: false, isAvailable: true),
-                MusicBridge.AirPlayDevice(name: "Bedroom", kind: "HomePod", isActive: true, isAvailable: true),
-                MusicBridge.AirPlayDevice(name: "Office", kind: "HomePod mini", isActive: false, isAvailable: false),
+                .init(name: "Mac", kind: "computer", isActive: false, isAvailable: true),
+                .init(name: "Living Room", kind: "Apple TV", isActive: false, isAvailable: true),
+                .init(name: "Bedroom", kind: "HomePod", isActive: true, isAvailable: true),
             ]
-            let model = AppModel(
-                settings: settings,
-                music: music,
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(4400))
-            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-            try? await Task.sleep(for: .milliseconds(400))
-            snapshot(PopoverView().environment(model), name: "popover-airplay-dark.png", in: directory, appearance: .darkAqua)
-        default:
-            let settings = AppSettings(defaults: defaults)
-            settings.hasCompletedOnboarding = true
-            let model = AppModel(
-                settings: settings,
-                music: DemoMusic(snapshot: playing, artworkData: cover),
-                catalog: DemoCatalog(result: artwork),
-                uploader: DemoUploader(),
-                discordClient: DemoDiscord(),
-                musicRunning: { true },
-                discordRunning: { true }
-            )
-            model.controller.start()
-            try? await Task.sleep(for: .milliseconds(900))
-            model.artworkStore.load(for: model.controller.nowPlaying, remoteURL: model.controller.artworkURL)
-            try? await Task.sleep(for: .milliseconds(500))
-            snapshot(PopoverView().environment(model), name: "popover-playing-dark.png", in: directory, appearance: .darkAqua)
-            snapshot(PopoverView().environment(model), name: "popover-playing-light.png", in: directory, appearance: .aqua)
+        }
+        let model = AppModel(
+            settings: settings, music: music,
+            catalog: DemoCatalog(result: artwork), uploader: DemoUploader(),
+            discordClient: DemoDiscord(), musicRunning: { track.source == .appleMusic },
+            discordRunning: { variant != "empty" }
+        )
+        let locale = variant.hasPrefix("locale-")
+        let suffix = locale ? "-" + language.rawValue : ""
+        if variant == "welcome" || locale {
+            snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome\(suffix).png", in: directory, appearance: .darkAqua)
+            snapshot(WelcomeView(showSharing: true, onFinish: {}).environment(model), name: "sharing\(suffix).png", in: directory, appearance: .darkAqua)
+            if !locale { return }
+        }
+
+        settings.hasCompletedOnboarding = true
+        model.controller.sharingEnabled = settings.sharingEnabled
+        model.controller.setPanelVisible(true)
+        model.controller.start()
+        defer { model.controller.stop() }
+        if variant != "empty" {
+            model.artworkStore.load(for: track)
+            // Wait for the fixture rather than sleeping a fixed number of seconds on each runner.
+            for _ in 0..<150 {
+                let ready = model.controller.nowPlaying != nil && model.artworkStore.image(for: track) != nil
+                let published = !settings.sharingEnabled || track.state == .paused || model.controller.isPresenceActive
+                if ready && published && (variant != "airplay" || model.controller.airPlayOutput != nil) { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard model.controller.nowPlaying != nil, model.artworkStore.image(for: track) != nil,
+                  !settings.sharingEnabled || track.state == .paused || model.controller.isPresenceActive,
+                  variant != "airplay" || model.controller.airPlayOutput != nil
+            else { fail("Snapshot fixture not ready for " + variant) }
+        }
+
+        if variant == "settings" || locale {
+            for tab in [SettingsTab.general, .sources, .presence, .artwork, .advanced, .about] {
+                let view = SettingsView(initialTab: tab).environment(model)
+                snapshot(view, name: "settings-\(tab.rawValue)\(suffix)-dark.png", in: directory, appearance: .darkAqua)
+                if tab == .general || tab == .presence {
+                    snapshot(view, name: "settings-\(tab.rawValue)\(suffix)-light.png", in: directory, appearance: .aqua)
+                }
+            }
+            if !locale { return }
+        }
+        let name = locale ? language.rawValue : variant
+        let panel = PopoverView().environment(model)
+        snapshot(panel, name: "popover-\(name)-dark.png", in: directory, appearance: .darkAqua)
+        snapshot(panel, name: "popover-\(name)-light.png", in: directory, appearance: .aqua)
+        if variant == "playing" {
             snapshot(PopoverView(topInset: 24).environment(model), name: "window-playing-dark.png", in: directory, appearance: .darkAqua)
         }
+    }
+
+    private static func fail(_ message: String) -> Never {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        exit(1)
     }
 
     private static func snapshot<V: View>(
@@ -344,6 +212,7 @@ enum SnapshotRenderer {
             defer: false
         )
         window.appearance = NSAppearance(named: appearance)
+        window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = hosting
@@ -351,11 +220,11 @@ enum SnapshotRenderer {
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
 
-        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { fail("No display surface for " + name) }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        guard let data = rep.representation(using: .png, properties: [:]) else { fail("Could not encode " + name) }
         let url = directory.appendingPathComponent(name)
-        try? data.write(to: url)
+        do { try data.write(to: url) } catch { fail(error.localizedDescription) }
         print("snapshot: \(name) \(Int(size.width))x\(Int(size.height))")
         window.close()
     }

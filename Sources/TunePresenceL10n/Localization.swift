@@ -67,29 +67,37 @@ struct TranslationTable: Sendable {
 
 /// All translation tables. New languages only need to be added here and in `AppLanguage`.
 enum TranslationProviders {
-    static let all: [TranslationTable] = [
-        TranslationTable(code: "en", strings: EnglishStrings.strings),
-        TranslationTable(code: "ko", strings: KoreanStrings.strings),
-        TranslationTable(code: "ja", strings: JapaneseStrings.strings),
-        TranslationTable(code: "zh-Hans", strings: ChineseSimplifiedStrings.strings),
-        TranslationTable(code: "zh-Hant", strings: ChineseTraditionalStrings.strings),
-        TranslationTable(code: "es", strings: SpanishStrings.strings),
-        TranslationTable(code: "fr", strings: FrenchStrings.strings),
-        TranslationTable(code: "de", strings: GermanStrings.strings),
-        TranslationTable(code: "pt-BR", strings: PortugueseBrazilStrings.strings),
-        TranslationTable(code: "it", strings: ItalianStrings.strings),
-        TranslationTable(code: "ru", strings: RussianStrings.strings),
-        TranslationTable(code: "uk", strings: UkrainianStrings.strings),
-        TranslationTable(code: "pl", strings: PolishStrings.strings),
-        TranslationTable(code: "nl", strings: DutchStrings.strings),
-        TranslationTable(code: "sv", strings: SwedishStrings.strings),
-        TranslationTable(code: "tr", strings: TurkishStrings.strings),
-        TranslationTable(code: "ar", strings: ArabicStrings.strings),
-        TranslationTable(code: "hi", strings: HindiStrings.strings),
-        TranslationTable(code: "id", strings: IndonesianStrings.strings),
-        TranslationTable(code: "vi", strings: VietnameseStrings.strings),
-        TranslationTable(code: "th", strings: ThaiStrings.strings),
-    ]
+    /// Runtime lookups initialize only the chosen language, plus English for a missing key.
+    static func strings(for language: AppLanguage) -> [String: String] {
+        switch language {
+        case .system: return strings(for: L10n.systemLanguage())
+        case .english: return EnglishStrings.strings
+        case .korean: return KoreanStrings.strings
+        case .japanese: return JapaneseStrings.strings
+        case .chineseSimplified: return ChineseSimplifiedStrings.strings
+        case .chineseTraditional: return ChineseTraditionalStrings.strings
+        case .spanish: return SpanishStrings.strings
+        case .french: return FrenchStrings.strings
+        case .german: return GermanStrings.strings
+        case .portugueseBrazil: return PortugueseBrazilStrings.strings
+        case .italian: return ItalianStrings.strings
+        case .russian: return RussianStrings.strings
+        case .ukrainian: return UkrainianStrings.strings
+        case .polish: return PolishStrings.strings
+        case .dutch: return DutchStrings.strings
+        case .swedish: return SwedishStrings.strings
+        case .turkish: return TurkishStrings.strings
+        case .arabic: return ArabicStrings.strings
+        case .hindi: return HindiStrings.strings
+        case .indonesian: return IndonesianStrings.strings
+        case .vietnamese: return VietnameseStrings.strings
+        case .thai: return ThaiStrings.strings
+        }
+    }
+
+    static let all: [TranslationTable] = AppLanguage.allCases.filter { $0 != .system }.map {
+        TranslationTable(code: $0.rawValue, strings: strings(for: $0))
+    }
 
     static let tablesByCode: [String: [String: String]] = {
         var result: [String: [String: String]] = [:]
@@ -112,9 +120,8 @@ public struct L10n {
 
     /// Returns the localized string for `key`, falling back to English and then the key itself.
     public func t(_ key: String) -> String {
-        let code = resolved.rawValue
-        if let value = TranslationProviders.tablesByCode[code]?[key], !value.isEmpty { return value }
-        if let value = TranslationProviders.tablesByCode["en"]?[key] { return value }
+        if let value = TranslationProviders.strings(for: resolved)[key], !value.isEmpty { return value }
+        if let value = EnglishStrings.strings[key] { return value }
         return key
     }
 
