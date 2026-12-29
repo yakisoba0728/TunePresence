@@ -174,14 +174,6 @@ enum EnglishStrings {
         "settings.update.availableBadge": "Update available: %@",
 
         // Welcome
-        "welcome.title": "Welcome to TunePresence",
-        "welcome.subtitle": "Share what you're listening to in Apple Music on your Discord profile — automatically.",
-        "welcome.feature1.title": "Lives in your menu bar",
-        "welcome.feature1.body": "No Dock icon, no clutter. Starts with your Mac if you want.",
-        "welcome.feature2.title": "Real album artwork",
-        "welcome.feature2.body": "Shows the cover, title, artist and live progress.",
-        "welcome.feature3.title": "Private by design",
-        "welcome.feature3.body": "Only the track that's playing is sent to your local Discord client.",
         "welcome.permission.title": "Allow access to Apple Music",
         "welcome.permission.body": "macOS will ask for Automation access. TunePresence needs it to read the current track and control playback.",
         "welcome.permission.button": "Grant access",
@@ -192,6 +184,5 @@ enum EnglishStrings {
         "welcome.note": "The Discord desktop app must be running to show your status.",
         "welcome.launchAtLogin": "Open TunePresence automatically when I log in",
         "welcome.start": "Get started",
-        "welcome.skip": "Continue without access",
     ]
 }

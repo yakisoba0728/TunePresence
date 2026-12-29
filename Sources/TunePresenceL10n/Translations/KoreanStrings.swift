@@ -174,14 +174,6 @@ enum KoreanStrings {
         "settings.update.availableBadge": "업데이트 가능: %@",
 
         // Welcome
-        "welcome.title": "TunePresence에 오신 것을 환영합니다",
-        "welcome.subtitle": "Apple Music에서 듣고 있는 곡을 Discord 프로필에 자동으로 공유하세요.",
-        "welcome.feature1.title": "메뉴 바에서 조용히 동작",
-        "welcome.feature1.body": "Dock 아이콘 없이 깔끔하게. 원하면 로그인 시 자동으로 시작합니다.",
-        "welcome.feature2.title": "정확한 앨범 아트",
-        "welcome.feature2.body": "커버, 제목, 아티스트와 실시간 진행률을 표시합니다.",
-        "welcome.feature3.title": "개인정보 보호 중심 설계",
-        "welcome.feature3.body": "재생 중인 곡 정보만 로컬 Discord 클라이언트로 전송됩니다.",
         "welcome.permission.title": "Apple Music 접근 허용",
         "welcome.permission.body": "macOS가 자동화 접근 권한을 요청합니다. 현재 곡을 읽고 재생을 제어하려면 필요합니다.",
         "welcome.permission.button": "권한 허용",
@@ -192,6 +184,5 @@ enum KoreanStrings {
         "welcome.note": "상태를 표시하려면 Discord 데스크톱 앱이 실행 중이어야 합니다.",
         "welcome.launchAtLogin": "로그인할 때 TunePresence 자동 실행",
         "welcome.start": "시작하기",
-        "welcome.skip": "권한 없이 계속",
     ]
 }

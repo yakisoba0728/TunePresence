@@ -85,8 +85,9 @@ final class AppModel {
 
     func setPanelVisible(_ visible: Bool, id: UUID) {
         if visible { visiblePanels.insert(id) } else { visiblePanels.remove(id) }
-        guard isPanelVisible != !visiblePanels.isEmpty else { return }
-        isPanelVisible = !visiblePanels.isEmpty
+        let isVisible = !visiblePanels.isEmpty
+        guard isPanelVisible != isVisible else { return }
+        isPanelVisible = isVisible
         controller.setPanelVisible(isPanelVisible)
         if isPanelVisible {
             loadCurrentCover()
@@ -165,6 +166,7 @@ final class AppModel {
             guard let self, self.controller.isStarted else { return }
             self.controller.options = options
         }
+        settings.onAutomaticCheckChange = { [weak self] in self?.scheduleUpdateChecks() }
         settings.onSharingChange = { [weak self] enabled in
             guard let self else { return }
             self.artworkStore.allowNetwork = enabled
@@ -185,7 +187,7 @@ final class AppModel {
         controller.sharingEnabled = settings.sharingEnabled
         if controller.options != settings.presence { controller.options = settings.presence }
         controller.start()
-        startUpdateChecks()
+        scheduleUpdateChecks()
     }
 
     var l10n: L10n { settings.l10n }
@@ -294,9 +296,16 @@ final class AppModel {
 
     // MARK: Updates (GitHub Releases)
 
+    #if DEBUG
+    @ObservationIgnored var snapshotVersion: String?
+    #endif
+
     /// Marketing version of the running build ("dev" for bare debug binaries).
     var currentVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        #if DEBUG
+        if let snapshotVersion { return snapshotVersion }
+        #endif
+        return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
     }
 
     /// Whether a newer release is known to be available.
@@ -309,19 +318,22 @@ final class AppModel {
     var isHomebrewInstall: Bool { UpdateInstaller.isHomebrewInstall }
 
     /// Starts the automatic update check (shortly after launch, then every few hours while enabled).
-    func startUpdateChecks() {
-        guard updateLoopTask == nil else { return }
+    private func scheduleUpdateChecks() {
+        updateLoopTask?.cancel()
+        updateLoopTask = nil
+        guard controller.isStarted, coordinator != nil, settings.checkForUpdatesAutomatically else { return }
         updateLoopTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            while !Task.isCancelled {
-                guard let self else { break }
-                if self.settings.checkForUpdatesAutomatically {
-                    await self.checkForUpdates(force: false)
+            do {
+                try await Task.sleep(for: .seconds(4))
+                while !Task.isCancelled, self != nil {
+                    await self?.checkForUpdates(force: false)
+                    try await Task.sleep(for: .seconds(Self.updateCheckInterval), tolerance: .seconds(60))
                 }
-                try? await Task.sleep(for: .seconds(Self.updateCheckInterval))
-            }
+            } catch { return }
         }
     }
+
+    deinit { updateLoopTask?.cancel() }
 
     /// Asks GitHub for the latest release. Automatic checks reuse a recent result; `force` always asks.
     func checkForUpdates(force: Bool) async {
@@ -334,6 +346,11 @@ final class AppModel {
         updateInstallPhase = .idle
         lastUpdateCheckAt = Date()
         let result = await updateChecker.check(currentVersion: currentVersion)
+        guard !Task.isCancelled else {
+            lastUpdateCheckAt = nil
+            updateState = .idle
+            return
+        }
         switch result {
         case .upToDate(let current, let latest):
             updateState = .upToDate(latest: latest)

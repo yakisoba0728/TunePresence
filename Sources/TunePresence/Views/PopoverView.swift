@@ -78,7 +78,7 @@ private struct PlayerPanel: View {
         }
         .localizedLayoutDirection(l10n)
         .task(id: active ? item?.trackKey : nil) {
-            guard active, let item else { return }
+            guard active else { return }
             model.artworkStore.load(for: item, remoteURL: model.settings.sharingEnabled ? controller.artworkURL : nil)
         }
         .task(id: copiedAt) {

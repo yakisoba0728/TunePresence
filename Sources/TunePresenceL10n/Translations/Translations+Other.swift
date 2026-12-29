@@ -175,14 +175,6 @@ enum RussianStrings {
         "settings.update.availableBadge": "Доступно обновление: %@",
 
         // Welcome
-        "welcome.title": "Добро пожаловать в TunePresence",
-        "welcome.subtitle": "Делитесь тем, что слушаете в Apple Music, в своём профиле Discord — автоматически.",
-        "welcome.feature1.title": "Живёт в строке меню",
-        "welcome.feature1.body": "Без значка в Dock и лишнего шума. Запускается вместе с Mac, если захотите.",
-        "welcome.feature2.title": "Настоящие обложки альбомов",
-        "welcome.feature2.body": "Показывает обложку, название, исполнителя и ход воспроизведения в реальном времени.",
-        "welcome.feature3.title": "Конфиденциальность по умолчанию",
-        "welcome.feature3.body": "В локальный клиент Discord передаются только данные о текущем треке.",
         "welcome.permission.title": "Разрешите доступ к Apple Music",
         "welcome.permission.body": "macOS запросит доступ к автоматизации. Он нужен TunePresence, чтобы считывать текущий трек и управлять воспроизведением.",
         "welcome.permission.button": "Разрешить доступ",
@@ -193,7 +185,6 @@ enum RussianStrings {
         "welcome.note": "Чтобы отображать статус, приложение Discord для Mac должно быть запущено.",
         "welcome.launchAtLogin": "Автоматически открывать TunePresence при входе в систему",
         "welcome.start": "Начать",
-        "welcome.skip": "Продолжить без доступа",
     ]
 }
 
@@ -370,14 +361,6 @@ enum UkrainianStrings {
         "settings.update.availableBadge": "Доступне оновлення: %@",
 
         // Welcome
-        "welcome.title": "Ласкаво просимо до TunePresence",
-        "welcome.subtitle": "Діліться тим, що слухаєте в Apple Music, у своєму профілі Discord — автоматично.",
-        "welcome.feature1.title": "Живе в рядку меню",
-        "welcome.feature1.body": "Без значка в Dock і зайвого безладу. За бажанням запускається разом із Mac.",
-        "welcome.feature2.title": "Справжні обкладинки альбомів",
-        "welcome.feature2.body": "Показує обкладинку, назву, виконавця й перебіг відтворення в реальному часі.",
-        "welcome.feature3.title": "Приватність за задумом",
-        "welcome.feature3.body": "До локального клієнта Discord надсилаються лише дані про поточний трек.",
         "welcome.permission.title": "Дозвольте доступ до Apple Music",
         "welcome.permission.body": "macOS запитає доступ до автоматизації. Він потрібен TunePresence, щоб читати поточний трек і керувати відтворенням.",
         "welcome.permission.button": "Надати доступ",
@@ -388,7 +371,6 @@ enum UkrainianStrings {
         "welcome.note": "Щоб показувати статус, потрібно, щоб було запущено застосунок Discord для Mac.",
         "welcome.launchAtLogin": "Автоматично відкривати TunePresence під час входу в систему",
         "welcome.start": "Почати",
-        "welcome.skip": "Продовжити без доступу",
     ]
 }
 
@@ -565,14 +547,6 @@ enum PolishStrings {
         "settings.update.availableBadge": "Dostępna aktualizacja: %@",
 
         // Welcome
-        "welcome.title": "Witaj w TunePresence",
-        "welcome.subtitle": "Udostępniaj to, czego słuchasz w Apple Music, na swoim profilu Discord — automatycznie.",
-        "welcome.feature1.title": "Mieszka na pasku menu",
-        "welcome.feature1.body": "Bez ikony w Docku i zbędnego bałaganu. W razie potrzeby uruchamia się razem z Makiem.",
-        "welcome.feature2.title": "Prawdziwe okładki albumów",
-        "welcome.feature2.body": "Pokazuje okładkę, tytuł, wykonawcę i postęp odtwarzania na żywo.",
-        "welcome.feature3.title": "Prywatność w standardzie",
-        "welcome.feature3.body": "Do lokalnego klienta Discord trafiają wyłącznie informacje o odtwarzanym utworze.",
         "welcome.permission.title": "Zezwól na dostęp do Apple Music",
         "welcome.permission.body": "macOS poprosi o dostęp do automatyzacji. TunePresence potrzebuje go, aby odczytywać bieżący utwór i sterować odtwarzaniem.",
         "welcome.permission.button": "Przyznaj dostęp",
@@ -583,7 +557,6 @@ enum PolishStrings {
         "welcome.note": "Aby wyświetlać status, musi być uruchomiona aplikacja Discord na komputer Mac.",
         "welcome.launchAtLogin": "Otwieraj TunePresence automatycznie przy logowaniu",
         "welcome.start": "Rozpocznij",
-        "welcome.skip": "Kontynuuj bez dostępu",
     ]
 }
 
@@ -760,14 +733,6 @@ enum SwedishStrings {
         "settings.update.availableBadge": "Uppdatering tillgänglig: %@",
 
         // Welcome
-        "welcome.title": "Välkommen till TunePresence",
-        "welcome.subtitle": "Dela det du lyssnar på i Apple Music på din Discord-profil — automatiskt.",
-        "welcome.feature1.title": "Bor i din menyrad",
-        "welcome.feature1.body": "Ingen Dock-ikon, inget rörigt skrivbord. Startar med din Mac om du vill.",
-        "welcome.feature2.title": "Riktiga albumomslag",
-        "welcome.feature2.body": "Visar omslag, titel, artist och förlopp i realtid.",
-        "welcome.feature3.title": "Privat från grunden",
-        "welcome.feature3.body": "Endast låten som spelas skickas till din lokala Discord-klient.",
         "welcome.permission.title": "Tillåt åtkomst till Apple Music",
         "welcome.permission.body": "macOS kommer att fråga om automationsåtkomst. TunePresence behöver den för att läsa den aktuella låten och styra uppspelningen.",
         "welcome.permission.button": "Bevilja åtkomst",
@@ -778,7 +743,6 @@ enum SwedishStrings {
         "welcome.note": "Discord-skrivbordsappen måste vara igång för att din status ska visas.",
         "welcome.launchAtLogin": "Öppna TunePresence automatiskt när jag loggar in",
         "welcome.start": "Kom igång",
-        "welcome.skip": "Fortsätt utan åtkomst",
     ]
 }
 
@@ -955,14 +919,6 @@ enum TurkishStrings {
         "settings.update.availableBadge": "Güncelleme mevcut: %@",
 
         // Welcome
-        "welcome.title": "TunePresence'a Hoş Geldiniz",
-        "welcome.subtitle": "Apple Music'te dinlediklerinizi Discord profilinizde otomatik olarak paylaşın.",
-        "welcome.feature1.title": "Menü çubuğunuzda yaşar",
-        "welcome.feature1.body": "Dock simgesi yok, karmaşa yok. İsterseniz Mac'inizle birlikte başlar.",
-        "welcome.feature2.title": "Gerçek albüm kapakları",
-        "welcome.feature2.body": "Kapağı, başlığı, sanatçıyı ve canlı ilerlemeyi gösterir.",
-        "welcome.feature3.title": "Tasarımı gereği gizli",
-        "welcome.feature3.body": "Yalnızca çalan parça yerel Discord istemcinize gönderilir.",
         "welcome.permission.title": "Apple Music'e erişime izin verin",
         "welcome.permission.body": "macOS Otomasyon erişimi isteyecek. TunePresence'ın geçerli parçayı okuması ve çalmayı denetlemesi için buna ihtiyacı var.",
         "welcome.permission.button": "Erişim ver",
@@ -973,7 +929,6 @@ enum TurkishStrings {
         "welcome.note": "Durumunuzun görünmesi için Discord masaüstü uygulaması açık olmalıdır.",
         "welcome.launchAtLogin": "Oturum açtığımda TunePresence'ı otomatik olarak aç",
         "welcome.start": "Başlayın",
-        "welcome.skip": "Erişim olmadan devam et",
     ]
 }
 
@@ -1150,14 +1105,6 @@ enum ArabicStrings {
         "settings.update.availableBadge": "يتوفر تحديث: %@",
 
         // Welcome
-        "welcome.title": "مرحبًا بك في TunePresence",
-        "welcome.subtitle": "شارك ما تستمع إليه في Apple Music على ملفك الشخصي في Discord — تلقائيًا.",
-        "welcome.feature1.title": "يقيم في شريط القوائم",
-        "welcome.feature1.body": "بلا أيقونة في Dock وبلا فوضى. يبدأ مع جهاز Mac إذا أردت.",
-        "welcome.feature2.title": "أغلفة ألبومات حقيقية",
-        "welcome.feature2.body": "يعرض الغلاف والعنوان والفنان وتقدم التشغيل المباشر.",
-        "welcome.feature3.title": "خصوصية من الأساس",
-        "welcome.feature3.body": "لا يُرسل إلى عميل Discord المحلي سوى المقطع الذي يتم تشغيله.",
         "welcome.permission.title": "السماح بالوصول إلى Apple Music",
         "welcome.permission.body": "سيطلب macOS صلاحية الأتمتة. يحتاجها TunePresence لقراءة المقطع الحالي والتحكم في التشغيل.",
         "welcome.permission.button": "منح الوصول",
@@ -1168,7 +1115,6 @@ enum ArabicStrings {
         "welcome.note": "يجب أن يكون تطبيق Discord لسطح المكتب قيد التشغيل لعرض حالتك.",
         "welcome.launchAtLogin": "فتح TunePresence تلقائيًا عند تسجيل الدخول",
         "welcome.start": "ابدأ الآن",
-        "welcome.skip": "المتابعة بدون وصول",
     ]
 }
 
@@ -1345,14 +1291,6 @@ enum HindiStrings {
         "settings.update.availableBadge": "अपडेट उपलब्ध: %@",
 
         // Welcome
-        "welcome.title": "TunePresence में आपका स्वागत है",
-        "welcome.subtitle": "Apple Music में आप जो सुन रहे हैं, उसे अपनी Discord प्रोफ़ाइल पर साझा करें — अपने आप।",
-        "welcome.feature1.title": "आपके मेन्यू बार में",
-        "welcome.feature1.body": "न Dock आइकन, न भीड़भाड़। चाहें तो Mac के साथ शुरू होता है।",
-        "welcome.feature2.title": "असली एल्बम आर्टवर्क",
-        "welcome.feature2.body": "कवर, शीर्षक, कलाकार और लाइव प्रगति दिखाता है।",
-        "welcome.feature3.title": "डिज़ाइन से ही निजी",
-        "welcome.feature3.body": "केवल चल रहे ट्रैक की जानकारी आपके स्थानीय Discord क्लाइंट को भेजी जाती है।",
         "welcome.permission.title": "Apple Music तक पहुँच की अनुमति दें",
         "welcome.permission.body": "macOS ऑटोमेशन पहुँच माँगेगा। मौजूदा ट्रैक पढ़ने और प्लेबैक नियंत्रित करने के लिए TunePresence को इसकी आवश्यकता है।",
         "welcome.permission.button": "पहुँच दें",
@@ -1363,6 +1301,5 @@ enum HindiStrings {
         "welcome.note": "स्थिति दिखाने के लिए Discord डेस्कटॉप ऐप चल रहा होना चाहिए।",
         "welcome.launchAtLogin": "लॉग इन करने पर TunePresence अपने आप खोलें",
         "welcome.start": "शुरू करें",
-        "welcome.skip": "पहुँच के बिना जारी रखें",
     ]
 }

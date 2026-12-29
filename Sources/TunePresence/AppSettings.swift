@@ -36,6 +36,7 @@ final class AppSettings {
     /// Called whenever the menu bar icon mode changes.
     @ObservationIgnored var onMenuBarModeChange: ((MenuBarIconMode) -> Void)?
 
+    @ObservationIgnored var onAutomaticCheckChange: (() -> Void)?
     @ObservationIgnored var onSharingChange: ((Bool) -> Void)?
 
     /// Independent of playback. A paused session stays paused across quits and updates.
@@ -84,6 +85,7 @@ final class AppSettings {
         didSet {
             guard checkForUpdatesAutomatically != oldValue else { return }
             defaults.set(checkForUpdatesAutomatically, forKey: Keys.autoUpdateCheck)
+            onAutomaticCheckChange?()
         }
     }
 

@@ -177,14 +177,6 @@ enum JapaneseStrings {
         "settings.update.availableBadge": "アップデートあり: %@",
 
         // Welcome
-        "welcome.title": "TunePresenceへようこそ",
-        "welcome.subtitle": "Apple Musicで聴いている曲を、Discordプロフィールに自動で共有できます。",
-        "welcome.feature1.title": "メニューバーで常に手軽に",
-        "welcome.feature1.body": "Dockアイコンは不要で、画面もすっきり。設定すればMacの起動時に自動で開始します。",
-        "welcome.feature2.title": "本物のアルバムアートワーク",
-        "welcome.feature2.body": "カバーアート、曲名、アーティスト、そしてリアルタイムの再生位置を表示します。",
-        "welcome.feature3.title": "プライバシーに配慮した設計",
-        "welcome.feature3.body": "再生中の曲の情報だけが、お使いのMac上のDiscordクライアントに送信されます。",
         "welcome.permission.title": "Apple Musicへのアクセスを許可",
         "welcome.permission.body": "macOSからオートメーションへのアクセス許可を求められます。TunePresenceが現在の曲を読み取り、再生を操作するために必要です。",
         "welcome.permission.button": "アクセスを許可",
@@ -195,7 +187,6 @@ enum JapaneseStrings {
         "welcome.note": "ステータスを表示するには、Discordデスクトップアプリが起動している必要があります。",
         "welcome.launchAtLogin": "ログイン時にTunePresenceを自動で開く",
         "welcome.start": "はじめる",
-        "welcome.skip": "アクセスを許可せずに続ける",
     ]
 }
 
@@ -373,14 +364,6 @@ enum ChineseSimplifiedStrings {
         "settings.update.availableBadge": "有可用更新：%@",
 
         // Welcome
-        "welcome.title": "欢迎使用 TunePresence",
-        "welcome.subtitle": "将你在 Apple Music 中聆听的内容自动分享到 Discord 个人资料。",
-        "welcome.feature1.title": "常驻菜单栏",
-        "welcome.feature1.body": "不占用程序坞，简洁利落。还可以随 Mac 启动。",
-        "welcome.feature2.title": "真实的专辑封面",
-        "welcome.feature2.body": "显示封面、歌曲标题、艺人以及实时播放进度。",
-        "welcome.feature3.title": "隐私优先的设计",
-        "welcome.feature3.body": "只有正在播放的歌曲会发送到本机的 Discord 客户端。",
         "welcome.permission.title": "允许访问 Apple Music",
         "welcome.permission.body": "macOS 会请求自动化访问权限。TunePresence 需要此权限来读取当前歌曲并控制播放。",
         "welcome.permission.button": "授予权限",
@@ -391,7 +374,6 @@ enum ChineseSimplifiedStrings {
         "welcome.note": "必须运行 Discord 桌面版应用才能显示你的状态。",
         "welcome.launchAtLogin": "登录时自动打开 TunePresence",
         "welcome.start": "开始使用",
-        "welcome.skip": "不授权并继续",
     ]
 }
 
@@ -569,14 +551,6 @@ enum ChineseTraditionalStrings {
         "settings.update.availableBadge": "有可用更新：%@",
 
         // Welcome
-        "welcome.title": "歡迎使用 TunePresence",
-        "welcome.subtitle": "將你在 Apple Music 聆聽的內容，自動分享到 Discord 個人檔案。",
-        "welcome.feature1.title": "常駐選單列",
-        "welcome.feature1.body": "不佔用 Dock，簡潔不雜亂。還可設定在 Mac 開機時自動啟動。",
-        "welcome.feature2.title": "真實的專輯封面",
-        "welcome.feature2.body": "顯示封面、歌曲標題、演出者與即時播放進度。",
-        "welcome.feature3.title": "隱私優先的設計",
-        "welcome.feature3.body": "只有正在播放的歌曲會傳送到你電腦上的 Discord 用戶端。",
         "welcome.permission.title": "允許取用 Apple Music",
         "welcome.permission.body": "macOS 會要求「自動化」取用權限。TunePresence 需要此權限來讀取目前的歌曲並控制播放。",
         "welcome.permission.button": "授予權限",
@@ -587,7 +561,6 @@ enum ChineseTraditionalStrings {
         "welcome.note": "必須執行 Discord 桌面版應用程式才能顯示你的狀態。",
         "welcome.launchAtLogin": "登入時自動開啟 TunePresence",
         "welcome.start": "開始使用",
-        "welcome.skip": "不授權並繼續",
     ]
 }
 
@@ -765,14 +738,6 @@ enum VietnameseStrings {
         "settings.update.availableBadge": "Đã có bản cập nhật: %@",
 
         // Welcome
-        "welcome.title": "Chào mừng đến với TunePresence",
-        "welcome.subtitle": "Tự động chia sẻ nội dung bạn đang nghe trên Apple Music lên hồ sơ Discord.",
-        "welcome.feature1.title": "Nằm gọn trên thanh menu",
-        "welcome.feature1.body": "Không chiếm chỗ trên Dock, gọn gàng ngăn nắp. Có thể khởi động cùng Mac nếu bạn muốn.",
-        "welcome.feature2.title": "Ảnh bìa album thật",
-        "welcome.feature2.body": "Hiển thị ảnh bìa, tên bài hát, nghệ sĩ và tiến độ phát trực tiếp.",
-        "welcome.feature3.title": "Riêng tư từ thiết kế",
-        "welcome.feature3.body": "Chỉ bài hát đang phát được gửi đến ứng dụng Discord trên máy của bạn.",
         "welcome.permission.title": "Cho phép truy cập Apple Music",
         "welcome.permission.body": "macOS sẽ yêu cầu quyền truy cập Tự động hóa. TunePresence cần quyền này để đọc bài hát hiện tại và điều khiển phát nhạc.",
         "welcome.permission.button": "Cấp quyền truy cập",
@@ -783,7 +748,6 @@ enum VietnameseStrings {
         "welcome.note": "Ứng dụng Discord trên máy tính cần đang chạy để hiển thị trạng thái của bạn.",
         "welcome.launchAtLogin": "Tự động mở TunePresence khi tôi đăng nhập",
         "welcome.start": "Bắt đầu",
-        "welcome.skip": "Tiếp tục mà không cấp quyền",
     ]
 }
 
@@ -961,14 +925,6 @@ enum ThaiStrings {
         "settings.update.availableBadge": "มีการอัปเดต: %@",
 
         // Welcome
-        "welcome.title": "ยินดีต้อนรับสู่ TunePresence",
-        "welcome.subtitle": "แชร์สิ่งที่คุณกำลังฟังใน Apple Music ไปยังโปรไฟล์ Discord ของคุณโดยอัตโนมัติ",
-        "welcome.feature1.title": "อยู่ในแถบเมนูของคุณ",
-        "welcome.feature1.body": "ไม่มีไอคอนใน Dock ไม่รกจอ เริ่มทำงานพร้อม Mac ได้หากคุณต้องการ",
-        "welcome.feature2.title": "ภาพปกอัลบั้มของจริง",
-        "welcome.feature2.body": "แสดงปก ชื่อเพลง ศิลปิน และความคืบหน้าแบบเรียลไทม์",
-        "welcome.feature3.title": "เป็นส่วนตัวโดยการออกแบบ",
-        "welcome.feature3.body": "มีเพียงเพลงที่กำลังเล่นเท่านั้นที่ถูกส่งไปยังไคลเอนต์ Discord บนเครื่องของคุณ",
         "welcome.permission.title": "อนุญาตให้เข้าถึง Apple Music",
         "welcome.permission.body": "macOS จะขอสิทธิ์การทำงานอัตโนมัติ TunePresence จำเป็นต้องใช้สิทธิ์นี้เพื่ออ่านเพลงปัจจุบันและควบคุมการเล่น",
         "welcome.permission.button": "อนุญาตการเข้าถึง",
@@ -979,7 +935,6 @@ enum ThaiStrings {
         "welcome.note": "ต้องเปิดแอป Discord บนเดสก์ท็อปไว้เพื่อแสดงสถานะของคุณ",
         "welcome.launchAtLogin": "เปิด TunePresence อัตโนมัติเมื่อฉันเข้าสู่ระบบ",
         "welcome.start": "เริ่มต้นใช้งาน",
-        "welcome.skip": "ดำเนินการต่อโดยไม่ให้สิทธิ์",
     ]
 }
 
@@ -1157,14 +1112,6 @@ enum IndonesianStrings {
         "settings.update.availableBadge": "Pembaruan tersedia: %@",
 
         // Welcome
-        "welcome.title": "Selamat Datang di TunePresence",
-        "welcome.subtitle": "Bagikan apa yang Anda dengarkan di Apple Music ke profil Discord Anda — secara otomatis.",
-        "welcome.feature1.title": "Hadir di bilah menu Anda",
-        "welcome.feature1.body": "Tanpa ikon Dock, tanpa kekacauan. Berjalan saat Mac Anda menyala jika Anda mau.",
-        "welcome.feature2.title": "Sampul album asli",
-        "welcome.feature2.body": "Menampilkan sampul, judul, artis, dan kemajuan langsung.",
-        "welcome.feature3.title": "Privat sejak awal",
-        "welcome.feature3.body": "Hanya lagu yang sedang diputar yang dikirim ke klien Discord lokal Anda.",
         "welcome.permission.title": "Izinkan akses ke Apple Music",
         "welcome.permission.body": "macOS akan meminta akses Otomasi. TunePresence memerlukannya untuk membaca lagu saat ini dan mengontrol pemutaran.",
         "welcome.permission.button": "Berikan akses",
@@ -1175,6 +1122,5 @@ enum IndonesianStrings {
         "welcome.note": "Aplikasi desktop Discord harus berjalan untuk menampilkan status Anda.",
         "welcome.launchAtLogin": "Buka TunePresence secara otomatis saat saya login",
         "welcome.start": "Mulai",
-        "welcome.skip": "Lanjutkan tanpa akses",
     ]
 }

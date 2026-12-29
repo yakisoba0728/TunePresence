@@ -22,10 +22,8 @@ struct SetupChoices {
     @MainActor
     func apply(to settings: AppSettings) {
         var choices = options
-        if !sharing {
-            choices.useCatalogArtwork = false
-            choices.uploadLocalArtwork = false
-        }
+        if !sharing { choices.useCatalogArtwork = false }
+        if !choices.useCatalogArtwork { choices.uploadLocalArtwork = false }
         settings.presence = choices
         settings.sharingEnabled = sharing
         settings.checkForUpdatesAutomatically = updates
@@ -74,7 +72,7 @@ struct WelcomeView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(l10n.t(showingSharing ? "sharing.enabled" : "settings.section.sources"))
+                    Text(l10n.t(showingSharing ? "settings.section.presence" : "settings.section.sources"))
                         .font(.system(size: 19, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
                     if showingSharing { sharingPage } else { playersPage }
@@ -143,7 +141,11 @@ struct WelcomeView: View {
             option("settings.sources.extension", symbol: "puzzlepiece.extension", value: $choices.options.extensionListenerEnabled)
         }
 
-        if choices.options.sourceAppleMusic {
+        if !choices.hasPlayer {
+            Label(l10n.t("popover.chooseSources"), systemImage: "exclamationmark.circle")
+                .font(.callout)
+                .foregroundStyle(.orange)
+        } else if choices.options.sourceAppleMusic {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(l10n.t(model.musicAccessGranted == true ? "welcome.permission.granted" : "welcome.permission.title"))
@@ -166,6 +168,15 @@ struct WelcomeView: View {
         } else {
             note("settings.sources.footnote")
         }
+
+        if choices.options.extensionListenerEnabled {
+            Link(destination: AppLinks.extensionGuide) {
+                Label(l10n.t("settings.sources.guide"), systemImage: "arrow.up.right")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .help(l10n.t("settings.sources.extensionFootnote"))
+        }
     }
 
     private var permissionDescription: String {
@@ -182,8 +193,10 @@ struct WelcomeView: View {
             if choices.sharing {
                 Divider()
                 option("settings.catalogArtwork", symbol: "photo", value: $choices.options.useCatalogArtwork, detail: copy.catalog)
-                Divider()
-                option("settings.localArtwork", symbol: "icloud.and.arrow.up", value: $choices.options.uploadLocalArtwork, detail: copy.upload)
+                if choices.options.useCatalogArtwork {
+                    Divider()
+                    option("settings.localArtwork", symbol: "icloud.and.arrow.up", value: $choices.options.uploadLocalArtwork, detail: copy.upload)
+                }
             }
         }
         VStack(alignment: .leading, spacing: 10) {

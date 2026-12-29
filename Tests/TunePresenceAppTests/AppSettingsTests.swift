@@ -20,6 +20,39 @@ final class AppSettingsTests: XCTestCase {
         }
     }
 
+    func testSetupCannotEnableUploadsFromHiddenChoices() async {
+        withSuite { defaults in
+            let settings = AppSettings(defaults: defaults)
+            var draft = SetupChoices()
+            draft.options.uploadLocalArtwork = true
+            draft.options.useCatalogArtwork = false
+            draft.apply(to: settings)
+            XCTAssertFalse(settings.presence.uploadLocalArtwork)
+            draft.options.useCatalogArtwork = true
+            draft.sharing = false
+            draft.apply(to: settings)
+            XCTAssertFalse(settings.presence.useCatalogArtwork)
+            XCTAssertFalse(settings.presence.uploadLocalArtwork)
+            draft.sharing = true
+            draft.apply(to: settings)
+            XCTAssertTrue(settings.presence.uploadLocalArtwork)
+        }
+    }
+
+    func testAutomaticChecksOnlyRescheduleWhenChanged() async {
+        withSuite { defaults in
+            let settings = AppSettings(defaults: defaults)
+            var count = 0
+            settings.onAutomaticCheckChange = { count += 1 }
+            settings.checkForUpdatesAutomatically = false
+            settings.checkForUpdatesAutomatically = false
+            XCTAssertEqual(count, 1)
+            XCTAssertFalse(AppSettings(defaults: defaults).checkForUpdatesAutomatically)
+            settings.checkForUpdatesAutomatically = true
+            XCTAssertEqual(count, 2)
+        }
+    }
+
     func testPrivateModePersistsWithoutChangingPlayerSettings() async {
         withSuite { defaults in
             let settings = AppSettings(defaults: defaults)
