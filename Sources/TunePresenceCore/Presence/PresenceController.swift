@@ -311,13 +311,13 @@ public final class PresenceController {
         // AirPlay device enumeration is comparatively slow, so poll it on the first tick and then every few ticks.
         tickCount += 1
         if tickCount == 1 || tickCount % 4 == 0 {
-            let devices = musicRunning ? await music.fetchActiveAirPlayDevices() : []
+            let devices = (musicRunning && options.sourceAppleMusic) ? await music.fetchActiveAirPlayDevices() : []
             let output = devices.first
             if output != airPlayOutput {
                 airPlayOutput = output
                 await refresh()
             }
-            let allDevices = musicRunning ? await music.fetchAirPlayDevices() : []
+            let allDevices = (musicRunning && options.sourceAppleMusic) ? await music.fetchAirPlayDevices() : []
             if allDevices != airPlayDevices { airPlayDevices = allDevices }
         }
     }
@@ -341,11 +341,11 @@ public final class PresenceController {
         if isMusicRunning != musicRunning { isMusicRunning = musicRunning }
         isDiscordRunning = discordRunningProvider()
 
-        let snapshot: NowPlaying? = musicRunning ? await music.fetchNowPlaying() : nil
+        let snapshot = await music.fetchNowPlaying()
         if snapshot != nowPlaying {
             nowPlaying = snapshot
         }
-        if !musicRunning, airPlayOutput != nil {
+        if !musicRunning || !options.sourceAppleMusic, airPlayOutput != nil {
             airPlayOutput = nil
         }
         let controllable = await music.activeSourceSupportsControl()

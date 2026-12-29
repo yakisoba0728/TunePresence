@@ -501,3 +501,37 @@ final class PresenceControllerTests: XCTestCase {
         XCTAssertFalse(value13)
     }
 }
+
+extension PresenceControllerTests {
+    func testAuditSpotifyWithoutAppleMusic() async {
+        let h = makeHarness()
+        h.running.music = false
+        var item = track()
+        item.source = .spotify
+        h.music.snapshot = item
+        await h.controller.refresh()
+        XCTAssertEqual(h.controller.nowPlaying?.source, .spotify)
+    }
+
+    func testAuditYouTubeWithoutAppleMusic() async {
+        let h = makeHarness()
+        h.running.music = false
+        var item = track()
+        item.source = .youtubeMusic
+        item.isControllable = false
+        h.music.snapshot = item
+        await h.controller.refresh()
+        XCTAssertEqual(h.controller.nowPlaying?.source, .youtubeMusic)
+    }
+
+    func testAuditDisabledAppleMusicStillPollsAirPlay() async {
+        var options = PresenceOptions()
+        options.sourceAppleMusic = false
+        let h = makeHarness(options: options)
+        h.music.airPlayDevices = ["Bedroom"]
+        h.controller.start()
+        defer { h.controller.stop() }
+        try? await Task.sleep(for: .milliseconds(350))
+        XCTAssertNil(h.controller.airPlayOutput)
+    }
+}
