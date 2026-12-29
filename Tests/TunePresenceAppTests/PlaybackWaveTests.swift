@@ -19,16 +19,36 @@ final class PlaybackWaveTests: XCTestCase {
         XCTAssertEqual(motion(playing: false, live: false, reduced: true), .flat)
     }
 
-    func testWaveCoversEntireTranslationAndFitsTheTrack() async {
+    func testMultipleCurvesFitAndMeetAcrossTheLoop() async {
         let width: CGFloat = 316
-        let bounds = PlaybackWave.path(width: width).boundingBoxOfPath
-        XCTAssertGreaterThanOrEqual(bounds.width, width + PlaybackWave.wavelength * 2)
-        XCTAssertEqual(bounds.minY, -PlaybackWave.amplitude, accuracy: 0.01)
-        XCTAssertEqual(bounds.maxY, PlaybackWave.amplitude, accuracy: 0.01)
-        XCTAssertLessThan(bounds.height + PlaybackWave.thickness, 20)
+        XCTAssertEqual(PlaybackWave.bands.count, 5)
+        for band in PlaybackWave.bands {
+            let bounds = PlaybackWave.path(width: width, band: band).boundingBoxOfPath
+            XCTAssertGreaterThanOrEqual(bounds.width, width + PlaybackWave.span)
+            XCTAssertLessThan(max(abs(bounds.minY), abs(bounds.maxY)) + 0.65, 10)
+            for x in stride(from: CGFloat(0), through: width, by: 1) {
+                let initial = PlaybackWave.height(at: x, band: band)
+                let final = PlaybackWave.height(at: x + PlaybackWave.span, band: band)
+                XCTAssertEqual(initial, final, accuracy: 0.00001)
+            }
+            let positions = (0...72).map { PlaybackWave.offset(at: CGFloat($0) / 72, band: band) }
+            XCTAssertEqual(positions[0], 0)
+            XCTAssertEqual(positions[72], PlaybackWave.span, accuracy: 0.0001)
+            XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { $0 < $1 })
+        }
     }
 
-    func testNativeSeekingAndReadOnlyProgressShareAStaticOffscreenStroke() async throws {
+    func testWavesSpreadAndConvergeAtDifferentSpeeds() async {
+        let gaps = (0...304).map { x in
+            abs(PlaybackWave.height(at: CGFloat(x), band: -1) - PlaybackWave.height(at: CGFloat(x), band: 1))
+        }
+        XCTAssertLessThan(gaps.min() ?? 10, 0.1)
+        XCTAssertGreaterThan(gaps.max() ?? 0, 6)
+        let offsets = PlaybackWave.bands.map { PlaybackWave.offset(at: 0.25, band: $0) }
+        XCTAssertEqual(Set(offsets).count, PlaybackWave.bands.count)
+    }
+
+    func testNativeSeekingAndReadOnlyProgressReuseAllOffscreenCurves() async throws {
         let view = WaveTrackView(frame: NSRect(x: 0, y: 0, width: 316, height: 20))
         func display(_ position: Double, seek: ((Double) -> Void)? = nil) {
             let timeline = WaveProgressTrack(
@@ -51,18 +71,21 @@ final class PlaybackWaveTests: XCTestCase {
         XCTAssertEqual(seeks, [75])
 
         let layers = view.layer?.sublayers?.flatMap { $0.sublayers ?? [] }
-        let stroke = try XCTUnwrap(layers?.compactMap { $0 as? CAShapeLayer }.first)
-        let path = try XCTUnwrap(stroke.path)
-        XCTAssertNil(stroke.animationKeys())
+        let strokes = try XCTUnwrap(layers?.compactMap { $0 as? CAShapeLayer })
+        XCTAssertEqual(strokes.count, PlaybackWave.bands.count)
+        let paths = try strokes.map { try XCTUnwrap($0.path) }
+        XCTAssertTrue(strokes.allSatisfy { $0.animationKeys() == nil })
 
         display(76)
         XCTAssertTrue(view.subviews.isEmpty)
         XCTAssertEqual(view.accessibilityRole(), .progressIndicator)
         XCTAssertEqual(view.accessibilityLabel(), "Progress")
         XCTAssertEqual(view.accessibilityValueDescription(), "76 / 100")
-        XCTAssertTrue(stroke.path === path)
-        XCTAssertEqual(stroke.superlayer?.bounds.width ?? 0, 316 * 0.76, accuracy: 0.01)
-        XCTAssertNil(stroke.animationKeys())
+        for (stroke, path) in zip(strokes, paths) {
+            XCTAssertTrue(stroke.path === path)
+            XCTAssertEqual(stroke.superlayer?.bounds.width ?? 0, 316 * 0.76, accuracy: 0.01)
+            XCTAssertNil(stroke.animationKeys())
+        }
         XCTAssertEqual(seeks, [75])
     }
 }

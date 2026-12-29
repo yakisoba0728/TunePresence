@@ -9,11 +9,14 @@ private actor TestSource: MusicControlling {
     private(set) var requests = 0
     private(set) var localRequests = 0
     private(set) var polls = 0
+    private(set) var localKeys = [String]()
+    private var trackID = "demo"
 
     init(cover: Data? = nil) { self.cover = cover }
+    func changeTrack(to id: String) { trackID = id }
     func fetchNowPlaying() async -> NowPlaying? {
         polls += 1
-        return NowPlaying(title: "Example", artist: "Demo", trackID: "demo", source: .spotify)
+        return NowPlaying(title: "Example", artist: "Demo", trackID: trackID, source: .spotify)
     }
     func fetchArtworkData() async -> Data? {
         requests += 1
@@ -21,6 +24,7 @@ private actor TestSource: MusicControlling {
     }
     func fetchLocalArtworkData(for trackKey: String) async -> Data? {
         localRequests += 1
+        localKeys.append(trackKey)
         return cover
     }
     func send(_ command: PlaybackCommand) async {}
@@ -119,6 +123,46 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(regular, 0)
         app.setPanelVisible(false, id: b)
         XCTAssertFalse(app.isPanelVisible)
+        XCTAssertFalse(app.controller.isPanelSnapshotReady)
+    }
+
+    func testOpeningAfterHiddenSongChangeOnlyLoadsCoverForNewSample() async throws {
+        let name = "dev.tunepresence.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AppSettings(defaults: defaults)
+        settings.hasCompletedOnboarding = true
+        settings.sharingEnabled = false
+        settings.checkForUpdatesAutomatically = false
+        let source = TestSource(cover: try fixture())
+        let app = model(settings, source: source, client: TestClient())
+        app.start()
+        defer { app.controller.stop() }
+        await waitFor { app.controller.nowPlaying?.trackID == "demo" }
+        await source.changeTrack(to: "next")
+        let id = UUID()
+        app.setPanelVisible(true, id: id)
+        XCTAssertFalse(app.controller.isPanelSnapshotReady)
+        await waitFor { app.controller.isPanelSnapshotReady && app.controller.nowPlaying?.trackID == "next" }
+        let fresh = try XCTUnwrap(app.controller.nowPlaying)
+        await waitFor { app.artworkStore.image(for: fresh) != nil }
+        let requests = await source.localKeys
+        XCTAssertEqual(requests, [fresh.trackKey])
+
+        // Opening the menu while the standalone player is already on screen
+        // must not reuse its current song or blank its controls.
+        let menu = UUID()
+        await source.changeTrack(to: "third")
+        app.setPanelVisible(true, id: menu)
+        XCTAssertTrue(app.isPanelReady(id))
+        XCTAssertFalse(app.isPanelReady(menu))
+        await waitFor { app.isPanelReady(menu) }
+        XCTAssertEqual(app.controller.nowPlaying?.trackID, "third")
+        app.setPanelVisible(false, id: menu)
+        XCTAssertFalse(app.isPanelReady(menu))
+        XCTAssertTrue(app.isPanelReady(id))
+        app.setPanelVisible(false, id: id)
+        XCTAssertFalse(app.isPanelReady(id))
     }
 
     private func fixture() throws -> Data {

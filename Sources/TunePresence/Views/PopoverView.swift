@@ -9,18 +9,31 @@ struct PopoverView: View {
     @Environment(AppModel.self) private var model
     @State private var hostID = UUID()
     @State private var visible: Bool?
-    @State private var height: CGFloat = 510
+    @State private var height: CGFloat?
 
     var topInset: CGFloat = 0
+    #if DEBUG
+    var rendersFixture = false
+    #endif
+
+    private var ready: Bool {
+        #if DEBUG
+        if rendersFixture { return true }
+        #endif
+        return visible == true && model.isPanelReady(hostID)
+    }
 
     var body: some View {
         ZStack {
-            // Keep the initial layout available for sizing and offscreen snapshots.
-            if visible == false {
-                Color.clear.frame(height: height)
-            } else {
+            if ready {
                 PlayerPanel(topInset: topInset, active: visible == true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            } else {
+                // A retained menu window can draw before AppKit reports visibility.
+                // Keep its size, never its old title, artwork or transport controls.
+                Color.clear
+                    .frame(height: height ?? (555 + topInset))
+                    .overlay { if visible == true { PendingPlayback() } }
             }
         }
         .frame(width: 364)
@@ -31,7 +44,24 @@ struct PopoverView: View {
             }
             .allowsHitTesting(false)
         }
+        .onAppear {
+            if visible == true { model.setPanelVisible(true, id: hostID) }
+        }
         .onDisappear { model.setPanelVisible(false, id: hostID) }
+    }
+}
+
+/// Most local reads finish in a few milliseconds. Only show a spinner on slow reads.
+private struct PendingPlayback: View {
+    @State private var showIndicator = false
+
+    var body: some View {
+        Color.clear
+            .overlay { if showIndicator { ProgressView().controlSize(.small) } }
+            .task {
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                showIndicator = true
+            }
     }
 }
 

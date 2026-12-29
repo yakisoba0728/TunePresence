@@ -21,7 +21,7 @@ struct PlaybackProgress: View {
                     progress(at: context.date)
                 }
             } else {
-                progress(at: .now)
+                progress(at: item.sampledAt)
             }
         }
         // Physical playback order remains the same in right-to-left languages.
@@ -62,7 +62,7 @@ struct PlaybackProgress: View {
             HStack {
                 Text(elapsed)
                 Spacer()
-                Text("−\(formatTime(item.duration - position))")
+                Text("−\(formatTime(item.duration - floor(position)))")
             }
             .font(.system(size: 11.5, weight: .medium).monospacedDigit())
             .foregroundStyle(.primary.opacity(0.72))

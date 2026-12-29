@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import ImageIO
 import Observation
@@ -165,8 +166,8 @@ final class ArtworkStore {
         order.removeAll()
     }
 
-    /// Downscales the artwork to a 20x20 bitmap: upscaled again it becomes a smooth colour wash,
-    /// and its pixels are sampled to derive the panel's accent colours.
+    /// Sample the original colours, then soften the tiny bitmap once. This avoids
+    /// magnifying pixel edges behind the cover or blurring a full window at draw time.
     private static func makeBackdrop(from image: CGImage) -> (backdrop: NSImage, palette: AccentPalette)? {
         let side = 20
         guard let rep = NSBitmapImageRep(
@@ -184,9 +185,21 @@ final class ArtworkStore {
         guard let context = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let accent = palette(from: rep)
+        if let bytes = rep.bitmapData {
+            let count = rep.bytesPerRow * side
+            var source = vImage_Buffer(data: bytes, height: vImagePixelCount(side),
+                                       width: vImagePixelCount(side), rowBytes: rep.bytesPerRow)
+            var target = source
+            target.data = .allocate(byteCount: count, alignment: 16)
+            defer { target.data.deallocate() }
+            if vImageTentConvolve_ARGB8888(&source, &target, nil, 0, 0, 9, 9, nil, vImage_Flags(kvImageEdgeExtend)) == kvImageNoError {
+                memcpy(bytes, target.data, count)
+            }
+        }
         let small = NSImage(size: NSSize(width: side, height: side))
         small.addRepresentation(rep)
-        return (small, palette(from: rep))
+        return (small, accent)
     }
 
     /// Averages the cover's pixels (favouring colourful, mid-bright ones) into a two-colour accent palette.

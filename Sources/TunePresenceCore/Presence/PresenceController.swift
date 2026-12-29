@@ -192,8 +192,15 @@ public final class PresenceController {
     public func setPanelVisible(_ visible: Bool) {
         guard panelVisible != visible else { return }
         panelVisible = visible
+        if visible { refreshPanelSnapshot() }
+        else { isPanelSnapshotReady = false }
+    }
+
+    /// A second window can open while the first is still visible. The new
+    /// presentation needs an up-to-date sample even if foreground polling is active.
+    public func refreshPanelSnapshot() {
+        guard panelVisible else { return }
         isPanelSnapshotReady = false
-        guard visible else { return }
 
         // A pre-open read may have captured the previous song. Let it finish harmlessly,
         // retaining the existing activity and any useful artwork until we know what changed.

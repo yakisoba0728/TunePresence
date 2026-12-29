@@ -81,23 +81,31 @@ final class AppModel {
     /// True while the popover panel (or the standalone window) is on screen.
     private(set) var isPanelVisible = false
     @ObservationIgnored private var visiblePanels: Set<UUID> = []
+    private var readyPanels: Set<UUID> = []
     var requestedSettingsTab: SettingsTab?
 
+    func isPanelReady(_ id: UUID) -> Bool { readyPanels.contains(id) }
+
     func setPanelVisible(_ visible: Bool, id: UUID) {
-        if visible { visiblePanels.insert(id) } else { visiblePanels.remove(id) }
-        let isVisible = !visiblePanels.isEmpty
-        guard isPanelVisible != isVisible else { return }
-        isPanelVisible = isVisible
-        controller.setPanelVisible(isPanelVisible)
-        if isPanelVisible {
-            loadCurrentCover()
+        if visible {
+            guard visiblePanels.insert(id).inserted else { return }
+            if isPanelVisible {
+                // Leave the existing player in place while the new one waits.
+                controller.refreshPanelSnapshot()
+                return
+            }
         } else {
-            artworkStore.hidePlayer(keeping: controller.nowPlaying)
+            guard visiblePanels.remove(id) != nil else { return }
+            readyPanels.remove(id)
+            guard visiblePanels.isEmpty else { return }
         }
+        isPanelVisible = visible
+        controller.setPanelVisible(visible)
+        if !visible { artworkStore.hidePlayer(keeping: controller.nowPlaying) }
     }
 
     private func loadCurrentCover() {
-        guard isPanelVisible else { return }
+        guard isPanelVisible, controller.isPanelSnapshotReady else { return }
         artworkStore.load(for: controller.nowPlaying, remoteURL: controller.artworkURL)
     }
 
@@ -175,8 +183,14 @@ final class AppModel {
                 self.loadCurrentCover()
             }
         }
+        controller.onPanelSnapshotReady = { [weak self] in
+            guard let self else { return }
+            self.readyPanels = self.visiblePanels
+            self.loadCurrentCover()
+        }
         controller.onArtworkResolved = { [weak self] snapshot, remoteURL in
-            guard let self, self.isPanelVisible else { return }
+            guard let self, self.isPanelVisible, self.controller.isPanelSnapshotReady,
+                  self.controller.nowPlaying?.trackKey == snapshot.trackKey else { return }
             self.artworkStore.load(for: snapshot, remoteURL: remoteURL)
         }
     }

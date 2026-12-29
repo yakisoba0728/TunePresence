@@ -3,7 +3,7 @@ import QuartzCore
 import SwiftUI
 
 /// The slider and read-only timeline use one rail. Only the elapsed part
-/// moves, with Core Animation translating one reusable stroke by one period.
+/// moves, with Core Animation translating a small set of reusable curves.
 enum PlaybackWave: Equatable {
     case flat, still, flowing
 
@@ -15,32 +15,45 @@ enum PlaybackWave: Equatable {
         }
     }
 
-    static let wavelength: CGFloat = 23
-    static let amplitude: CGFloat = 3.5
-    static let thickness: CGFloat = 3
+    static let thickness: CGFloat = 2.5
+    static let period: TimeInterval = 12
+    static let span: CGFloat = 304
+    static let bands: [CGFloat] = [-1, -0.5, 0, 0.5, 1]
 
-    /// A cubic per quarter cycle, using the sine's end values and slopes.
-    /// Two extra cycles cover both sides during the entire translation.
-    static func path(width: CGFloat) -> CGPath {
+    /// The lines follow the same swell. A changeable gap between them makes
+    /// them meet at some crests and fan out at others. All harmonics meet
+    /// exactly at the ends of the strip, so the loop has no visible seam.
+    static func height(at x: CGFloat, band: CGFloat) -> CGFloat {
+        let t = x * (2 * .pi / span)
+        let phase = 5 * t + 0.72 * sin(2 * t - 0.6) + 0.36 * sin(3 * t)
+        let swell = (4.4 + 1.2 * sin(2 * t + 0.55)) * sin(phase)
+        let spread = 3.4 * cos(phase + 0.44) + 0.82 * sin(3 * t + 0.6)
+        let ripple = 0.80 * sin(8 * t + 1.3 * band - 0.9)
+        return swell + band * spread + ripple
+    }
+
+    static func path(width: CGFloat, band: CGFloat) -> CGPath {
         let path = CGMutablePath()
-        let quarter = wavelength / 4
-        let slope = amplitude * .pi / 6
-        var x: CGFloat = 0
-        var peak = amplitude
-        path.move(to: .zero)
-        while x < width + wavelength * 2 {
-            let rise = peak > 0 ? slope : -slope
-            path.addCurve(to: CGPoint(x: x + quarter, y: peak),
-                          control1: CGPoint(x: x + quarter / 3, y: rise),
-                          control2: CGPoint(x: x + 2 * quarter / 3, y: peak))
-            x += quarter
-            path.addCurve(to: CGPoint(x: x + quarter, y: 0),
-                          control1: CGPoint(x: x + quarter / 3, y: peak),
-                          control2: CGPoint(x: x + 2 * quarter / 3, y: rise))
-            x += quarter
-            peak = -peak
+        // Catmull–Rom tangents keep the curves smooth at every display scale.
+        let step: CGFloat = 4
+        let segments = Int(ceil((width + span) / step))
+        let ys = (-1...segments + 1).map { height(at: CGFloat($0) * step, band: band) }
+        path.move(to: CGPoint(x: 0, y: ys[1]))
+        for i in 0..<segments {
+            let x = CGFloat(i) * step
+            path.addCurve(to: CGPoint(x: x + step, y: ys[i + 2]),
+                          control1: CGPoint(x: x + step / 3, y: ys[i + 1] + (ys[i + 2] - ys[i]) / 6),
+                          control2: CGPoint(x: x + step * 2 / 3, y: ys[i + 2] - (ys[i + 3] - ys[i + 1]) / 6))
         }
         return path
+    }
+
+    /// Small differences in speed let the lines drift without losing their shared shape.
+    /// Core Animation interpolates the keyframes, so no per-frame timers are needed.
+    static func offset(at fraction: CGFloat, band: CGFloat) -> CGFloat {
+        let t = 2 * CGFloat.pi * fraction
+        let drift = band * 3.4 * sin(3 * t) + 1.3 * sin(2 * t) * cos(3 * t + 1.7 * band)
+        return span * fraction + drift
     }
 }
 
@@ -95,7 +108,7 @@ private final class WaveSlider: NSSlider {
 final class WaveTrackView: NSView {
     private let remainder = CALayer()
     private let elapsed = CALayer()
-    private let stroke = CAShapeLayer()
+    private let strokes = PlaybackWave.bands.map { _ in CAShapeLayer() }
     private let fade = CAGradientLayer()
     private var pathWidth: CGFloat = 0
     private var slider: WaveSlider?
@@ -108,13 +121,16 @@ final class WaveTrackView: NSView {
         wantsLayer = true
         layer?.addSublayer(remainder)
         layer?.addSublayer(elapsed)
-        elapsed.addSublayer(stroke)
         remainder.cornerRadius = PlaybackWave.thickness / 2
         elapsed.masksToBounds = true
-        stroke.anchorPoint = .zero
-        stroke.lineWidth = PlaybackWave.thickness
-        stroke.fillColor = nil
-        stroke.lineCap = .round
+        for (stroke, band) in zip(strokes, PlaybackWave.bands) {
+            stroke.anchorPoint = .zero
+            stroke.lineWidth = band == 0 ? 0.9 : 0.65
+            stroke.opacity = 1 - Float(abs(band)) * 0.43
+            stroke.fillColor = nil
+            stroke.lineCap = .round
+            elapsed.addSublayer(stroke)
+        }
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         let opaque = NSColor.black.cgColor
@@ -169,7 +185,7 @@ final class WaveTrackView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         remainder.backgroundColor = rail
-        stroke.strokeColor = accent
+        for stroke in strokes { stroke.strokeColor = accent }
         CATransaction.commit()
         needsLayout = true
     }
@@ -218,9 +234,9 @@ final class WaveTrackView: NSView {
         if motion == .flat {
             elapsed.frame = CGRect(x: 0, y: middle - thickness / 2, width: split, height: thickness)
             elapsed.cornerRadius = thickness / 2
-            elapsed.backgroundColor = stroke.strokeColor
+            elapsed.backgroundColor = strokes.first?.strokeColor
             elapsed.mask = nil
-            stroke.isHidden = true
+            for stroke in strokes { stroke.isHidden = true }
             stop()
             return
         }
@@ -228,15 +244,16 @@ final class WaveTrackView: NSView {
         elapsed.frame = CGRect(x: 0, y: 0, width: split, height: bounds.height)
         elapsed.cornerRadius = 0
         elapsed.backgroundColor = nil
-        stroke.isHidden = false
-        if pathWidth != bounds.width {
-            pathWidth = bounds.width
-            stroke.path = PlaybackWave.path(width: pathWidth)
+        let width = bounds.width
+        for (stroke, band) in zip(strokes, PlaybackWave.bands) {
+            stroke.isHidden = false
+            if pathWidth != width { stroke.path = PlaybackWave.path(width: width, band: band) }
+            stroke.bounds = CGRect(x: 0, y: -middle, width: width + PlaybackWave.span, height: bounds.height)
+            stroke.position = CGPoint(x: -PlaybackWave.span, y: 0)
+            stroke.contentsScale = window?.backingScaleFactor ?? 2
         }
-        stroke.bounds = CGRect(x: 0, y: -middle, width: pathWidth + PlaybackWave.wavelength * 2, height: bounds.height)
-        stroke.position = CGPoint(x: -PlaybackWave.wavelength, y: 0)
-        stroke.contentsScale = window?.backingScaleFactor ?? 2
-        // Feather both ends without rebuilding the sine path as the song advances.
+        pathWidth = width
+        // Feather both ends without rebuilding paths as the song advances.
         let edge = min(0.5, 4 / max(split, 1))
         fade.frame = elapsed.bounds
         fade.locations = [0, NSNumber(value: Double(edge)), NSNumber(value: Double(1 - edge)), 1]
@@ -250,18 +267,32 @@ final class WaveTrackView: NSView {
     }
 
     private func start() {
-        guard stroke.animation(forKey: Self.animationKey) == nil else { return }
-        let flow = CABasicAnimation(keyPath: "transform.translation.x")
-        flow.fromValue = 0
-        flow.toValue = PlaybackWave.wavelength
-        flow.timingFunction = CAMediaTimingFunction(name: .linear)
-        flow.duration = 1.55
-        flow.repeatCount = .infinity
-        flow.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
-        stroke.add(flow, forKey: Self.animationKey)
+        guard strokes.first?.animation(forKey: Self.animationKey) == nil else { return }
+        for (stroke, band) in zip(strokes, PlaybackWave.bands) {
+            let flow = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            flow.values = (0...72).map { PlaybackWave.offset(at: CGFloat($0) / 72, band: band) }
+            flow.calculationMode = .linear
+            flow.duration = PlaybackWave.period
+            flow.repeatCount = .infinity
+            flow.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
+            stroke.add(flow, forKey: Self.animationKey)
+        }
     }
 
     func stop() {
-        stroke.removeAnimation(forKey: Self.animationKey)
+        for stroke in strokes { stroke.removeAnimation(forKey: Self.animationKey) }
     }
+
+    #if DEBUG
+    /// Step the actual player layer by a fraction of a cycle for offline documentation.
+    func drawSnapshotPhase(_ phase: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (stroke, band) in zip(strokes, PlaybackWave.bands) {
+            let x = PlaybackWave.offset(at: phase, band: band)
+            stroke.setAffineTransform(CGAffineTransform(translationX: x, y: 0))
+        }
+        CATransaction.commit()
+    }
+    #endif
 }
