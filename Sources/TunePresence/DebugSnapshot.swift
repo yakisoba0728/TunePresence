@@ -102,6 +102,13 @@ enum SnapshotRenderer {
         )
 
         switch variant {
+        case "player-checks":
+            do {
+                try await DebugPlayerChecks.run(defaults: defaults, track: playing)
+            } catch {
+                FileHandle.standardError.write(Data("Player checks failed: \(error)\n".utf8))
+                exit(1)
+            }
         case "paused":
             var paused = playing
             paused.state = .paused
