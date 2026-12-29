@@ -4,3 +4,4 @@ dist/
 References/
 *.xcodeproj
 .DS_Store
+/snapshots/

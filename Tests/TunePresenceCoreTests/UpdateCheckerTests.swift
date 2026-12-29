@@ -170,6 +170,8 @@ final class UpdateCheckerTests: XCTestCase {
     // MARK: Live GitHub API (network)
 
     func testLiveGitHubReleaseCheck() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_NETWORK_TESTS"] == "1",
+                          "Live update checks are opt-in")
         let checker = UpdateChecker()
         let old = await checker.check(currentVersion: "0.0.1")
         guard case .available(let release) = old else {

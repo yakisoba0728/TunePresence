@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -25,6 +26,8 @@ jobs:
           python3 -m json.tool extension/manifest.json > /dev/null
           node --check extension/content.js
           node --check extension/background.js
+          node --test Tests/ExtensionTests/*.test.js
+          ./scripts/package_connector.sh
 
       - name: Run tests
         run: swift test
@@ -33,17 +36,12 @@ jobs:
         run: ./scripts/build_app.sh --zip
 
       - name: Render UI snapshots
-        run: |
-          mkdir -p snapshots
-          for variant in playing blue youtube paused empty airplay settings welcome; do
-            .build/debug/TunePresence --snapshot "$PWD/snapshots" "$variant" > /dev/null 2>&1 || true
-          done
-          ls -la snapshots
+        run: ./scripts/render_snapshots.sh
 
       - name: Upload UI snapshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ui-snapshots
           path: snapshots/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
