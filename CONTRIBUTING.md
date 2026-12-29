@@ -31,7 +31,7 @@ swift test                  # unit tests
 
 ```sh
 node --test Tests/ExtensionTests/*.test.js
-./scripts/render_snapshots.sh               # 63 PNGs and native player checks
+./scripts/render_snapshots.sh               # 81 PNGs and native player checks
 ./scripts/package_connector.sh              # dist/TunePresence-Connector.tar.gz
 .build/debug/TunePresence --snapshot /tmp/shots locale-ko
 .build/debug/TunePresence --snapshot /tmp/shots player-checks
@@ -41,6 +41,19 @@ node --test Tests/ExtensionTests/*.test.js
 The snapshot command uses isolated preferences, a synthetic track and fake services. Choose `playing`, `blue`, `spotify`, `youtube`, `paused`, `empty`, `private`, `airplay`, `settings`, `welcome` or `locale-<code>`. The `player-checks` variant needs a macOS window session and verifies shortcuts, seek, read-only playback and hide/reopen behaviour without pressing global keys. The separate `--show-window` command launches the real app.
 
 To measure the running release build, use `python3 scripts/measure_usage.py --seconds 120`. Record the player, playback state and window visibility with each run. Include several comparable runs when changing timers, caching or transport logic.
+
+### Icons and gallery
+
+Run the following commands from the repository root on a Mac. Review both appearances, the Korean gallery and the Arabic layout before committing screenshots.
+
+```sh
+swift scripts/draw_icon.swift Resources/icon-source.png Resources/MenuBarTemplate@2x.png
+swift scripts/make_icon.swift Resources/icon-source.png Resources/AppIcon.icns docs/screenshots/icon.png extension/icons
+./scripts/render_snapshots.sh
+swift scripts/render_gallery.swift
+```
+
+The artwork in `docs/artwork/` belongs to offline demo tracks. The gallery uses the app's actual controls. For a silent, isolated preview of the progress bar, run `.build/debug/TunePresence --snapshot snapshots wave`. This optional command steps the five layers through one cycle at 20 frames per second and saves the animated strip as `snapshots/wave.png`. The gallery's full-panel preview keeps the rest of the player still.
 
 ### Optional integrations
 

@@ -10,6 +10,7 @@ struct PlaybackProgress: View {
     let live: Bool
     var onSeek: ((Double) -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editing = false
     @State private var target: Double?
 
@@ -20,7 +21,7 @@ struct PlaybackProgress: View {
                     progress(at: context.date)
                 }
             } else {
-                progress(at: .now)
+                progress(at: item.sampledAt)
             }
         }
         // Physical playback order remains the same in right-to-left languages.
@@ -49,27 +50,19 @@ struct PlaybackProgress: View {
         let elapsed = formatTime(position)
         let value = "\(elapsed) / \(formatTime(item.duration))"
         return VStack(spacing: 2) {
-            if onSeek != nil {
-                Slider(
-                    value: Binding(get: { position }, set: { target = $0 }),
-                    in: 0...item.duration,
-                    onEditingChanged: { editing = $0 }
-                )
-                .controlSize(.small)
-                .tint(tint)
-                .accessibilityLabel(label)
-                .accessibilityValue(value)
-            } else {
-                ProgressView(value: position, total: item.duration)
-                    .progressViewStyle(.linear)
-                    .tint(tint)
-                    .accessibilityLabel(label)
-                    .accessibilityValue(value)
-            }
+            WaveProgressTrack(
+                position: position, duration: item.duration,
+                motion: PlaybackWave(playing: item.state == .playing, live: live, editing: editing || target != nil,
+                                     reduceMotion: reduceMotion, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
+                tint: tint, label: label, value: value,
+                seek: onSeek == nil ? nil : { target = $0 },
+                editing: { editing = $0 }
+            )
+            .frame(height: 20)
             HStack {
                 Text(elapsed)
                 Spacer()
-                Text("−\(formatTime(item.duration - position))")
+                Text("−\(formatTime(item.duration - floor(position)))")
             }
             .font(.system(size: 11.5, weight: .medium).monospacedDigit())
             .foregroundStyle(.primary.opacity(0.72))

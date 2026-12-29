@@ -17,8 +17,20 @@ enum DebugPlayerChecks {
         var item: NowPlaying?
         var commands: [PlaybackCommand] = []
         var seeks: [TimeInterval] = []
+        var holdNextRead = false
+        private(set) var pending: CheckedContinuation<Void, Never>?
 
-        func fetchNowPlaying() async -> NowPlaying? { item }
+        func fetchNowPlaying() async -> NowPlaying? {
+            if holdNextRead {
+                holdNextRead = false
+                await withCheckedContinuation { pending = $0 }
+            }
+            return item
+        }
+        func releaseRead() {
+            pending?.resume()
+            pending = nil
+        }
         func fetchArtworkData() async -> Data? { nil }
         func send(_ command: PlaybackCommand) async { commands.append(command) }
         func seek(to time: TimeInterval) async { seeks.append(time) }
@@ -37,7 +49,11 @@ enum DebugPlayerChecks {
             uploader: DemoUploader(), discordClient: DemoDiscord(),
             musicRunning: { true }, discordRunning: { true }
         )
-        await model.controller.refresh()
+        model.start()
+        defer {
+            player.releaseRead()
+            model.controller.stop()
+        }
 
         // A tiny overlap with the screen exercises real occlusion changes. No
         // activation, key-window changes, mouse capture or physical key presses.
@@ -81,6 +97,31 @@ enum DebugPlayerChecks {
         try await wait("No seek command") { !player.seeks.isEmpty }
         guard abs(player.seeks[0] - track.duration * 0.8) < 0.01 else { throw Failure("Incorrect seek position") }
 
+        // Change the track with the window closed, without sending a notification.
+        // Hold the returning sample so even a single stale interactive frame is observable.
+        panel.orderOut(nil)
+        try await wait("Hidden player stayed active") { !model.isPanelVisible }
+        var next = track
+        next.trackID = "changed-while-hidden"
+        next.title = "Fresh track"
+        player.item = next
+        player.holdNextRead = true
+        panel.orderFrontRegardless()
+        try await wait("Opening did not initiate a fresh read") {
+            model.isPanelVisible && player.pending != nil
+        }
+        hosting.layoutSubtreeIfNeeded()
+        guard !model.controller.isPanelSnapshotReady, model.controller.nowPlaying?.trackKey == track.trackKey,
+              find(NSSlider.self, in: hosting) == nil else { throw Failure("Exposed stale player during reopen") }
+        for (text, code, modifiers, command) in shortcuts {
+            if try sendKey(text, code, modifiers) { throw Failure("Stale player accepted \(command)") }
+        }
+        player.releaseRead()
+        try await wait("Fresh track did not restore controls") {
+            model.controller.isPanelSnapshotReady && model.controller.nowPlaying?.trackKey == next.trackKey
+                && find(NSSlider.self, in: hosting) != nil
+        }
+
         var web = track
         web.trackID = "read-only"
         web.source = .youtubeMusic
@@ -98,7 +139,6 @@ enum DebugPlayerChecks {
         panel.orderOut(nil)
         try await wait("Hidden player stayed active") { !model.isPanelVisible }
         player.item = track
-        await model.controller.refresh()
         panel.orderFrontRegardless()
         try await wait("Reopened player did not restore controls") {
             model.isPanelVisible && find(NSSlider.self, in: hosting) != nil
@@ -106,7 +146,7 @@ enum DebugPlayerChecks {
         guard player.commands == shortcuts.map({ $0.3 }), player.seeks.count == 1 else {
             throw Failure("Unexpected duplicate transport or seek command")
         }
-        print("Player checks passed: shortcuts, seek, read-only controls, hide and reopen")
+        print("Player checks passed: shortcuts, seek, read-only controls, fresh track after reopen")
     }
 
     private static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {

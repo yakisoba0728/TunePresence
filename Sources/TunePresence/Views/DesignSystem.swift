@@ -67,16 +67,12 @@ struct AppMark: View {
     var size: CGFloat = 22
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .fill(Theme.accent)
-            Image(systemName: "music.note")
-                .font(.system(size: size * 0.5, weight: .bold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size * 1.22, height: size * 1.22)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

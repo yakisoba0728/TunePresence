@@ -28,6 +28,10 @@ for variant in playing blue spotify youtube paused empty private airplay ko de a
 done
 require_image window-playing-dark
 for suffix in '' -ko -de -ar; do
+    for variant in spotify youtube private; do
+        require_image "popover-$variant$suffix-dark"
+        require_image "popover-$variant$suffix-light"
+    done
     require_image "welcome$suffix"
     require_image "sharing$suffix"
     for tab in general sources presence artwork advanced about; do

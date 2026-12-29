@@ -1,13 +1,13 @@
 #if DEBUG
 import AppKit
-import CoreGraphics
+import ImageIO
 import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
 
 // MARK: - Demo doubles (DEBUG only)
 
-/// Fake Apple Music source that reports a fixed playing track with procedurally drawn cover art.
+/// Offline source for the fictional tracks in the documentation gallery.
 final class DemoMusic: MusicControlling, @unchecked Sendable {
     var snapshot: NowPlaying?
     var artworkData: Data?
@@ -70,7 +70,7 @@ enum SnapshotRenderer {
         return true
     }
 
-    private static func render(variant: String, to directory: URL) async {
+    private static func render(variant: String, to directory: URL, in languageOverride: AppLanguage? = nil) async {
         if variant == "locales" {
             for language in [AppLanguage.japanese, .german, .arabic, .french] {
                 await render(variant: "locale-" + language.rawValue, to: directory)
@@ -78,10 +78,16 @@ enum SnapshotRenderer {
             return
         }
 
-        let language = variant.hasPrefix("locale-") ? AppLanguage(rawValue: String(variant.dropFirst(7))) : .english
-        guard let language, variant.hasPrefix("locale-")
-                || ["playing", "paused", "blue", "airplay", "empty", "settings", "welcome", "youtube", "private", "spotify", "player-checks"].contains(variant)
+        let locale = variant.hasPrefix("locale-")
+        let language = locale ? AppLanguage(rawValue: String(variant.dropFirst(7))) : (languageOverride ?? .english)
+        guard let language, locale
+                || ["playing", "paused", "blue", "airplay", "empty", "settings", "welcome", "youtube", "private", "spotify", "wave", "player-checks"].contains(variant)
         else { fail("Unknown snapshot variant " + variant) }
+        if locale {
+            for player in ["spotify", "youtube", "private"] {
+                await render(variant: player, to: directory, in: language)
+            }
+        }
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { fail(error.localizedDescription) }
 
@@ -99,13 +105,13 @@ enum SnapshotRenderer {
         settings.presence.mentionAirPlayDevice = variant == "airplay"
 
         let ocean = variant == "blue" || variant == "spotify"
-        let cover = DemoArtwork.makeCoverPNG(style: ocean ? .ocean : .sunset)
+        let flowers = variant == "youtube"
         var track = NowPlaying(
-            title: ocean ? "Hype Boy" : "Ticking Away",
-            artist: ocean ? "NewJeans" : "VALORANT Music, Grabbitz & bbno$",
-            album: ocean ? "NewJeans 1st EP 'New Jeans'" : "Ticking Away - Single",
-            duration: ocean ? 179 : 205,
-            position: variant == "paused" ? 114 : 42,
+            title: ocean ? "Tidal Glass" : "Afterglow",
+            artist: ocean ? "Kai Arden" : "Eira Sol",
+            album: ocean ? "Blue Hour" : "Light Leaks",
+            duration: ocean ? 247 : 205,
+            position: ocean ? 152 : (variant == "paused" ? 114 : 83),
             state: variant == "paused" ? .paused : .playing,
             trackID: "DEMO-1"
         )
@@ -114,10 +120,14 @@ enum SnapshotRenderer {
             catch { fail("Player checks failed: \(error)") }
             return
         }
-        if variant == "youtube" {
-            track.title = "Ditto"
-            track.artist = "NewJeans"
-            track.album = "OMG"
+        let coverName = ocean ? "tidal-glass" : (flowers ? "in-bloom" : "afterglow")
+        let asset = root.appendingPathComponent("docs/artwork/\(coverName).jpg")
+        guard let cover = try? Data(contentsOf: asset) else { fail("Missing fixture at " + asset.path) }
+        if flowers {
+            track.title = "In Bloom"
+            track.artist = "The Aprils"
+            track.album = "Field Notes"
+            track.position = 126
             track.source = .youtubeMusic
             track.sourceURL = "https://music.youtube.com/"
             track.isControllable = false
@@ -149,8 +159,7 @@ enum SnapshotRenderer {
            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
             model.snapshotVersion = plist["CFBundleShortVersionString"] as? String
         }
-        let locale = variant.hasPrefix("locale-")
-        let suffix = locale ? "-" + language.rawValue : ""
+        let suffix = locale || languageOverride != nil ? "-" + language.rawValue : ""
         if variant == "welcome" || locale {
             snapshot(WelcomeView(onFinish: {}).environment(model), name: "welcome\(suffix).png", in: directory, appearance: .darkAqua)
             snapshot(WelcomeView(showSharing: true, onFinish: {}).environment(model), name: "sharing\(suffix).png", in: directory, appearance: .darkAqua)
@@ -187,12 +196,16 @@ enum SnapshotRenderer {
             }
             if !locale { return }
         }
-        let name = locale ? language.rawValue : variant
-        let panel = PopoverView().environment(model)
+        let name = locale ? language.rawValue : variant + suffix
+        let panel = PopoverView(rendersFixture: true).environment(model)
+        if variant == "wave" {
+            snapshot(panel, name: "wave.png", in: directory, appearance: .darkAqua, animateWave: true)
+            return
+        }
         snapshot(panel, name: "popover-\(name)-dark.png", in: directory, appearance: .darkAqua)
         snapshot(panel, name: "popover-\(name)-light.png", in: directory, appearance: .aqua)
         if variant == "playing" {
-            snapshot(PopoverView(topInset: 24).environment(model), name: "window-playing-dark.png", in: directory, appearance: .darkAqua)
+            snapshot(PopoverView(topInset: 24, rendersFixture: true).environment(model), name: "window-playing-dark.png", in: directory, appearance: .darkAqua)
         }
     }
 
@@ -205,7 +218,8 @@ enum SnapshotRenderer {
         _ view: V,
         name: String,
         in directory: URL,
-        appearance: NSAppearance.Name
+        appearance: NSAppearance.Name,
+        animateWave: Bool = false
     ) {
         let hosting = NSHostingView(rootView: view)
         hosting.appearance = NSAppearance(named: appearance)
@@ -229,101 +243,47 @@ enum SnapshotRenderer {
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
 
+        defer { window.close() }
+        let url = directory.appendingPathComponent(name)
+        if animateWave {
+            exportWave(in: hosting, to: url)
+            return
+        }
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { fail("No display surface for " + name) }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else { fail("Could not encode " + name) }
-        let url = directory.appendingPathComponent(name)
         do { try data.write(to: url) } catch { fail(error.localizedDescription) }
         print("snapshot: \(name) \(Int(size.width))x\(Int(size.height))")
-        window.close()
     }
-}
 
-/// Draws a demo album cover so snapshot renders don't depend on network access.
-enum DemoArtwork {
-    enum Style { case sunset, ocean }
-
-    static func makeCoverPNG(style: Style = .sunset) -> Data? {
-        let ocean = style == .ocean
-        let size: CGFloat = 600
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: Int(size),
-            height: Int(size),
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-
-        func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-            CGColor(
-                red: CGFloat((hex >> 16) & 0xFF) / 255,
-                green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: alpha
-            )
+    /// Capture one cycle of the real player with a fixed playhead. No desktop pixels or audio.
+    private static func exportWave(in host: NSView, to url: URL) {
+        func findTrack(_ view: NSView) -> WaveTrackView? {
+            if let track = view as? WaveTrackView { return track }
+            for child in view.subviews {
+                if let track = findTrack(child) { return track }
+            }
+            return nil
         }
-
-        // Deep navy to violet sky (sunset) or deep teal to sea blue (ocean).
-        let sky = CGGradient(
-            colorsSpace: colorSpace,
-            colors: (ocean ? [color(0x05131F), color(0x0B3142), color(0x11606E)] : [color(0x0B1026), color(0x1B1B4B), color(0x4A1D6B)]) as CFArray,
-            locations: [0, 0.55, 1]
-        )!
-        ctx.drawLinearGradient(sky, start: CGPoint(x: 0, y: size), end: CGPoint(x: 0, y: 0), options: [])
-
-        // Neon sun.
-        let sunCenter = CGPoint(x: 300, y: 340)
-        let sunGradient = CGGradient(
-            colorsSpace: colorSpace,
-            colors: (ocean ? [color(0xD9FBFF), color(0x5FD4E8), color(0x1F8FB0)] : [color(0xFFD166), color(0xFF5E8A), color(0xE0247F)]) as CFArray,
-            locations: [0, 0.5, 1]
-        )!
-        ctx.saveGState()
-        ctx.addEllipse(in: CGRect(x: sunCenter.x - 150, y: sunCenter.y - 150, width: 300, height: 300))
-        ctx.clip()
-        ctx.drawLinearGradient(sunGradient, start: CGPoint(x: 0, y: 490), end: CGPoint(x: 0, y: 190), options: [])
-        ctx.setFillColor(ocean ? color(0x0B3142) : color(0x1B1B4B))
-        for index in 0..<6 {
-            let y = 240 - CGFloat(index) * 18
-            ctx.fill(CGRect(x: 140, y: y, width: 320, height: CGFloat(4 + index * 2)))
+        let count = Int(PlaybackWave.period * 20)
+        guard let track = findTrack(host),
+              let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, count, nil)
+        else { fail("Cannot capture the wave") }
+        let loop = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]]
+        let frame = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: PlaybackWave.period / Double(count)]]
+        CGImageDestinationSetProperties(destination, loop as CFDictionary)
+        let box = track.convert(track.bounds, to: host).insetBy(dx: -8, dy: -2)
+        for index in 0..<count {
+            autoreleasepool {
+                track.drawSnapshotPhase(CGFloat(index) / CGFloat(count))
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: box) else { fail("No display surface") }
+                host.cacheDisplay(in: box, to: rep)
+                guard let image = rep.cgImage else { fail("Missing animation frame") }
+                CGImageDestinationAddImage(destination, image, frame as CFDictionary)
+            }
         }
-        ctx.restoreGState()
-
-        // Sun glow.
-        let glow = CGGradient(
-            colorsSpace: colorSpace,
-            colors: (ocean ? [color(0x5FD4E8, 0.5), color(0x5FD4E8, 0.0)] : [color(0xFF5E8A, 0.5), color(0xFF5E8A, 0.0)]) as CFArray,
-            locations: [0, 1]
-        )!
-        ctx.drawRadialGradient(glow, startCenter: sunCenter, startRadius: 120, endCenter: sunCenter, endRadius: 320, options: [])
-
-        // Horizon grid.
-        ctx.setStrokeColor(ocean ? color(0x5EEAD4, 0.8) : color(0xFF4FA3, 0.85))
-        ctx.setLineWidth(2.5)
-        for index in 0..<9 {
-            let y = CGFloat(index) * 22 + 10
-            ctx.move(to: CGPoint(x: 0, y: y))
-            ctx.addLine(to: CGPoint(x: size, y: y))
-        }
-        for index in -6...6 {
-            ctx.move(to: CGPoint(x: 300 + CGFloat(index) * 24, y: 0))
-            ctx.addLine(to: CGPoint(x: 300 + CGFloat(index) * 90, y: 200))
-        }
-        ctx.strokePath()
-
-        // Horizon glow line.
-        ctx.setStrokeColor(ocean ? color(0x99F6E4, 0.9) : color(0xFF7AB8, 0.9))
-        ctx.setLineWidth(4)
-        ctx.move(to: CGPoint(x: 0, y: 200))
-        ctx.addLine(to: CGPoint(x: size, y: 200))
-        ctx.strokePath()
-
-        guard let image = ctx.makeImage() else { return nil }
-        let rep = NSBitmapImageRep(cgImage: image)
-        return rep.representation(using: .png, properties: [:])
+        guard CGImageDestinationFinalize(destination) else { fail("Cannot write animated PNG") }
+        print("snapshot: \(url.lastPathComponent) \(count) frames")
     }
 }
 #endif

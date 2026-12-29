@@ -11,6 +11,9 @@ public final class PresenceController {
 
     /// Current playback snapshot for any supported source.
     public private(set) var nowPlaying: NowPlaying?
+    /// True only after the player and transport capabilities have been sampled for this
+    /// presentation. A ready nil snapshot is a confirmed idle state.
+    public private(set) var isPanelSnapshotReady = false
     /// Current Discord IPC connection state.
     public private(set) var connection: DiscordConnectionState = .disconnected
     /// Resolved artwork URL for the current track (catalog artwork or uploaded local artwork).
@@ -55,6 +58,9 @@ public final class PresenceController {
         didSet { optionsDidChange(from: oldValue) }
     }
 
+    /// Called once per presentation, including an unchanged track or a confirmed idle player.
+    @ObservationIgnored public var onPanelSnapshotReady: (() -> Void)?
+
     /// Fired once per track or artwork change, never on an ordinary progress sample.
     @ObservationIgnored public var onArtworkResolved: ((NowPlaying, String?) -> Void)?
 
@@ -78,8 +84,11 @@ public final class PresenceController {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var acceptsEvents = false
     @ObservationIgnored private var panelVisible = false
-    @ObservationIgnored private var isRefreshing = false
-    @ObservationIgnored private var needsAnotherPass = false
+    @ObservationIgnored private var readGeneration: UInt64 = 0
+    @ObservationIgnored private var isReading = false
+    @ObservationIgnored private var needsAnotherRead = false
+    @ObservationIgnored private var isSyncing = false
+    @ObservationIgnored private var needsAnotherSync = false
     @ObservationIgnored private var connectionSerial: UInt64 = 0
     @ObservationIgnored private var revision: UInt64 = 0
     @ObservationIgnored private var lastProcessCheck = Date.distantPast
@@ -153,13 +162,14 @@ public final class PresenceController {
 
     public func stop() {
         acceptsEvents = false
+        panelVisible = false
+        isPanelSnapshotReady = false
+        supersedeRead()
         isStarted = false
         isPlaying = false
         nowPlaying = nil
         canControlPlayback = false
         clearAirPlay()
-        pollTask?.cancel()
-        pollTask = nil
         debounceTask?.cancel()
         debounceTask = nil
         coordinator?.extensionBridge.setPlaybackHandler(nil)
@@ -182,10 +192,31 @@ public final class PresenceController {
     public func setPanelVisible(_ visible: Bool) {
         guard panelVisible != visible else { return }
         panelVisible = visible
-        if visible {
-            coordinator?.invalidateDesktop()
-            scheduleRefresh(delay: .milliseconds(80))
-        }
+        if visible { refreshPanelSnapshot() }
+        else { isPanelSnapshotReady = false }
+    }
+
+    /// A second window can open while the first is still visible. The new
+    /// presentation needs an up-to-date sample even if foreground polling is active.
+    public func refreshPanelSnapshot() {
+        guard panelVisible else { return }
+        isPanelSnapshotReady = false
+
+        // A pre-open read may have captured the previous song. Let it finish harmlessly,
+        // retaining the existing activity and any useful artwork until we know what changed.
+        supersedeRead()
+        revision &+= 1
+        scheduleRefresh(delay: .zero)
+    }
+
+    private func supersedeRead() {
+        coordinator?.invalidateDesktop(supersedeSelection: true)
+        readGeneration &+= 1
+        isReading = false
+        needsAnotherRead = false
+        needsAnotherSync = false
+        pollTask?.cancel()
+        pollTask = nil
     }
 
     public func reconnect() {
@@ -314,8 +345,16 @@ public final class PresenceController {
     private func scheduleRefresh(delay: Duration = .milliseconds(120)) {
         guard acceptsEvents else { return }
         debounceTask?.cancel()
+        debounceTask = nil
+        // A notification arriving during the opening read supersedes its result. An event
+        // arriving before that read starts must not reinstate a debounce delay.
+        let opening = panelVisible && !isPanelSnapshotReady
+        if opening && isReading {
+            needsAnotherRead = true
+            return
+        }
         debounceTask = Task { [weak self] in
-            if delay > .zero {
+            if !opening && delay > .zero {
                 do { try await Task.sleep(for: delay) } catch { return }
             }
             guard let self, !Task.isCancelled, self.acceptsEvents else { return }
@@ -333,7 +372,8 @@ public final class PresenceController {
     }
 
     private func scheduleNextPoll() {
-        guard isStarted else { return }
+        guard isStarted, !isReading, !isSyncing, debounceTask == nil else { return }
+        pollTask?.cancel()
         let delay = Self.pollDelay(options: options, visible: panelVisible, state: nowPlaying?.state)
         pollTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay), tolerance: .milliseconds(120)) } catch { return }
@@ -343,25 +383,40 @@ public final class PresenceController {
         }
     }
 
-    /// Coalesce concurrent event and polling requests. A successful event-driven refresh resets
-    /// the fallback timer, avoiding back-to-back samples immediately after a track changes.
+    /// Coalesce samples, independently of slow artwork, AirPlay and Discord work. Opening
+    /// a panel retires the prior read generation, so even a late completion cannot mark the
+    /// new presentation ready or overwrite a newer track.
     public func refresh() async {
         acceptsEvents = true
-        if isRefreshing {
-            needsAnotherPass = true
+        debounceTask?.cancel()
+        debounceTask = nil
+        if isReading {
+            needsAnotherRead = true
             return
         }
         pollTask?.cancel()
         pollTask = nil
-        isRefreshing = true
-        defer {
-            isRefreshing = false
-            scheduleNextPoll()
+        isReading = true
+        let generation = readGeneration
+        while true {
+            needsAnotherRead = false
+            let current = revision
+            refreshProcesses()
+            let sample = await music.fetchNowPlaying()
+            guard generation == readGeneration else { return }
+            if needsAnotherRead { continue }
+            let controllable = await music.activeSourceSupportsControl()
+            guard generation == readGeneration else { return }
+            if needsAnotherRead { continue }
+            isReading = false
+            guard current == revision else {
+                scheduleNextPoll()
+                return
+            }
+            applySample(sample, controllable: controllable)
+            await syncLatestSample()
+            return
         }
-        repeat {
-            needsAnotherPass = false
-            await performRefreshPass()
-        } while needsAnotherPass && acceptsEvents
     }
 
     private func refreshProcesses() {
@@ -380,18 +435,15 @@ public final class PresenceController {
         }
     }
 
-    private func performRefreshPass() async {
-        let current = revision
-        refreshProcesses()
-        let sample = await music.fetchNowPlaying()
-        guard current == revision else { return }
-        let controllable = await music.activeSourceSupportsControl()
-        guard current == revision else { return }
-
+    private func applySample(_ sample: NowPlaying?, controllable: Bool) {
         if nowPlaying?.trackKey != sample?.trackKey {
-            artwork.cancelPending()
+            invalidatePendingWork()
             clearArtworkPresentation()
+        } else if nowPlaying?.state != sample?.state {
+            revision &+= 1
+            if sample?.state == .paused && !options.showWhenPaused { artwork.cancelPending() }
         }
+        if sample?.source != .appleMusic { clearAirPlay() }
         if let sample, let last = nowPlaying {
             if !sample.continuesPlayback(of: last) { nowPlaying = sample }
         } else if nowPlaying != sample {
@@ -401,9 +453,30 @@ public final class PresenceController {
         if isPlaying != playing { isPlaying = playing }
         if canControlPlayback != controllable { canControlPlayback = controllable }
 
-        await updateAirPlay(revision: current)
-        guard current == revision else { return }
-        await syncPresence(revision: current)
+        if panelVisible && !isPanelSnapshotReady {
+            isPanelSnapshotReady = true
+            onPanelSnapshotReady?()
+        }
+    }
+
+    /// Keep writes serialized even if new metadata arrives during a pending lookup or IPC
+    /// write. Only the latest sample needs to be synced once the previous operation settles.
+    private func syncLatestSample() async {
+        if isSyncing {
+            needsAnotherSync = true
+            return
+        }
+        isSyncing = true
+        defer {
+            isSyncing = false
+            scheduleNextPoll()
+        }
+        repeat {
+            needsAnotherSync = false
+            let current = revision
+            await updateAirPlay(revision: current)
+            if current == revision { await syncPresence(revision: current) }
+        } while needsAnotherSync && acceptsEvents
     }
 
     private func clearAirPlay() {
@@ -475,7 +548,8 @@ public final class PresenceController {
         await storefrontTask?.value
         guard current == revision else { return }
         let resolved = await artwork.resolve(sample, options: options) { [weak self] in
-            guard let self, self.sharingEnabled, self.nowPlaying?.trackKey == sample.trackKey else { return }
+            guard let self, self.sharingEnabled, self.nowPlaying?.trackKey == sample.trackKey,
+                  !self.panelVisible || self.isPanelSnapshotReady else { return }
             self.scheduleRefresh(delay: .milliseconds(50))
         }
         guard current == revision else { return }
