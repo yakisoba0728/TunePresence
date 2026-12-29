@@ -518,6 +518,36 @@ final class PresenceControllerTests: XCTestCase {
         XCTAssertEqual(h.music.seekPositions, [42.5])
     }
 
+    func testStoppingControllerReleasesListenerAndRestartReopensIt() async {
+        // No desktop sources, workspace observers or real Discord in this lifecycle test.
+        var options = PresenceOptions()
+        options.sourceAppleMusic = false
+        options.sourceTidal = false
+        options.sourceYouTubeMusic = false
+        options.sourceSpotify = false
+        options.sourceOtherApps = false
+        let prefs = SourcePreferences(options: options)
+        let source = SourceCoordinator(preferencesProvider: { prefs }, extensionPort: 0, startExtensionListener: false)
+        let controller = PresenceController(music: source, catalog: FakeCatalog(), options: options,
+                                            discordClient: FakeDiscord(), musicRunning: { false }, discordRunning: { false })
+        defer { controller.stop() }
+        func awaitStatus(listening: Bool) async {
+            for _ in 0..<100 {
+                switch source.extensionStatus {
+                case .listening where listening, .stopped where !listening: return
+                default: try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+            XCTFail("Unexpected status: \(source.extensionStatus)")
+        }
+        for _ in 0..<2 {
+            controller.start()
+            await awaitStatus(listening: true)
+            controller.stop()
+            await awaitStatus(listening: false)
+        }
+    }
+
     func testStartAndStopLifecycle() async {
         let h = makeHarness()
         h.music.snapshot = track()

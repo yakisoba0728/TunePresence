@@ -152,7 +152,15 @@ final class AppModelTests: XCTestCase {
         }
         let attempts = await responses.attempts
         XCTAssertEqual(attempts, ArtworkStore.capacity + 2)
-        XCTAssertNil(store.covers["appleMusic:0"])
+        let first = NowPlaying(title: "Title", artist: "Artist", trackID: "0")
+        let last = NowPlaying(title: "Title", artist: "Artist", trackID: String(ArtworkStore.capacity))
+        XCTAssertNil(store.image(for: first))
+        XCTAssertEqual(store.covers.count, ArtworkStore.capacity)
+        store.hidePlayer(keeping: last)
+        XCTAssertEqual(store.covers.count, 1)
+        XCTAssertNotNil(store.image(for: last))
+        store.hidePlayer(keeping: nil)
+        XCTAssertTrue(store.covers.isEmpty)
         store.clear()
         XCTAssertTrue(store.covers.isEmpty)
     }

@@ -92,7 +92,7 @@ final class AppModel {
         if isPanelVisible {
             loadCurrentCover()
         } else {
-            artworkStore.suspend()
+            artworkStore.hidePlayer(keeping: controller.nowPlaying)
         }
     }
 

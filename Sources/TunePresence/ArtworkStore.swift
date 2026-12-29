@@ -148,6 +148,19 @@ final class ArtworkStore {
         fallbackURL = nil
     }
 
+    /// Keep at most the cover that can be reused when the last hidden panel reopens.
+    func hidePlayer(keeping snapshot: NowPlaying?) {
+        suspend()
+        guard let key = snapshot?.trackKey, let current = covers[key] else {
+            covers.removeAll()
+            order.removeAll()
+            return
+        }
+        guard covers.count > 1 else { return }
+        covers = [key: current]
+        order = [key]
+    }
+
     func clear() {
         suspend()
         covers.removeAll()

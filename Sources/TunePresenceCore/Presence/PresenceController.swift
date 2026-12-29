@@ -163,6 +163,7 @@ public final class PresenceController {
         debounceTask?.cancel()
         debounceTask = nil
         coordinator?.extensionBridge.setPlaybackHandler(nil)
+        coordinator?.updateExtensionListener(false)
         if !observers.isEmpty {
             for observer in observers {
                 DistributedNotificationCenter.default().removeObserver(observer)
