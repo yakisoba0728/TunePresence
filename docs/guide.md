@@ -48,7 +48,8 @@ The app update does not update unpacked extensions. Replace the extension files,
 | --- | --- |
 | Discord sharing | The local Discord desktop client receives track details, image URLs, links and timestamps according to your settings. |
 | Catalog artwork | The public iTunes Search API receives search terms derived from the track, artist and album. The app uses the results for cover and track links. |
-| Cover display | TunePresence may request an image from the player's artwork host or a catalog CDN. The player loads images on demand while visible. |
+| Cover display | TunePresence prepares the local cover when Apple Music starts a track. By default, the player requests remote images from an artwork host or catalog CDN only while visible. |
+| Preload Apple Music covers | Off by default under **Settings → Artwork**. With Apple Music, Discord sharing and catalog matching enabled, TunePresence can fetch a missing cover from Apple's image servers while the player is hidden. It uses an existing match without another search or upload. |
 | Upload local artwork | If enabled, a cover without a catalog match can go to Litterbox (one hour) or ImgBB (your API key in Keychain). In Settings this switch works independently of catalog matching. Turn it off to prevent fallback uploads even when catalog searches are off. |
 | Animated artwork | A separate opt-in uses an Apple Music ambient video and uploads the converted GIF to ImgBB. It requires catalog matching and an ImgBB API key. |
 | Browser connector | Metadata from the three supported sites goes to `127.0.0.1:47391`. Disable the listener under **Settings → Sources**. See [connector privacy](../extension/PRIVACY.md). |
@@ -60,7 +61,7 @@ Preferences and a bounded catalog cache stay on this Mac. **Copy diagnostics** i
 
 The panel reuses five paths for its progress animation. Core Animation moves them independently while the elapsed and remaining times refresh once a second. Hiding or covering the player stops the animation. Low Power Mode and Reduce Motion keep the curves still. Apple Music and Spotify notifications and browser playback events trigger refreshes. The default fallback interval is one second during visible playback, at least three seconds during hidden playback and at least five seconds while hidden and idle. The selected player can skip checks of lower-priority sources. AirPlay checks run only when relevant to the player or the shared status.
 
-Display covers are decoded at up to 512 pixels on the longest side. The UI keeps up to four covers while visible and at most one after both player windows close. Remote cover downloads stop at 8 MiB. The in-memory presence cache holds up to 64 resolved artwork entries or recent misses.
+Display covers are decoded at up to 512 pixels on the longest side. The UI keeps up to four covers while visible and at most one after both player windows close. Foreground downloads stop at 8 MiB. Optional Apple Music preloads stop at 2 MiB, skip Low Power Mode and avoid expensive or constrained networks. Hidden players never schedule cover retries. The in-memory presence cache holds up to 64 resolved artwork entries or recent misses.
 
 For a local comparison, run `python3 scripts/measure_usage.py --seconds 120` with a release copy already running. Compare runs with the same player, playback state and window visibility. CPU is a percentage of one core. RSS is resident memory, which differs from Activity Monitor's memory footprint. No track or account data is collected.
 
