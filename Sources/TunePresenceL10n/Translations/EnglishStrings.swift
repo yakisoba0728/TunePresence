@@ -4,7 +4,7 @@ import Foundation
 enum EnglishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music on your Discord profile",
+        "app.tagline": "Your music on Discord",
         "header.connected": "Connected",
         "header.connecting": "Connecting…",
         "header.waiting": "Waiting for Discord",
@@ -14,7 +14,18 @@ enum EnglishStrings {
 
         // Popover
         "popover.notPlaying": "Not playing",
-        "popover.notPlayingHint": "Play something in Apple Music and it will appear on your Discord profile.",
+        "popover.notPlayingHint": "Start playback in an enabled player.",
+        "sharing.enabled": "Share on Discord",
+        "sharing.private": "Sharing paused",
+        "sharing.ready": "Waiting for playback",
+        "popover.copyTrack": "Copy song and artist",
+        "popover.copyLink": "Copy song link",
+        "popover.more": "More actions",
+        "popover.chooseSources": "Choose music sources",
+        "popover.openPlayer": "Open a player",
+        "popover.progress": "Playback position",
+        "settings.preview": "Preview",
+        "settings.sources.guide": "Extension guide",
         "popover.openMusic": "Open Apple Music",
         "popover.listen": "Listen on Apple Music",
         "popover.showing": "Showing on Discord",

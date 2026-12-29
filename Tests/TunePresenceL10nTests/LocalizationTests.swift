@@ -73,6 +73,24 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.language(forIdentifier: "es-419"), .spanish)
         XCTAssertEqual(L10n.language(forIdentifier: "ar-SA"), .arabic)
         XCTAssertNil(L10n.language(forIdentifier: "xx-YY"))
+        XCTAssertEqual(L10n.language(forIdentifier: "ko_KR"), .korean)
+        XCTAssertEqual(L10n.language(forIdentifier: "zh_Hans_HK"), .chineseSimplified)
+        XCTAssertEqual(L10n.language(forIdentifier: "zh-Hant-CN"), .chineseTraditional)
+        XCTAssertNil(L10n.language(forIdentifier: "ptx"))
+        XCTAssertNil(L10n.language(forIdentifier: "zho"))
+    }
+
+    func testSharingAndPlayerActionsDescribeMultipleSources() {
+        for table in TranslationProviders.all {
+            for key in ["app.tagline", "popover.notPlayingHint", "sharing.enabled", "sharing.private",
+                        "sharing.ready", "popover.openPlayer", "popover.chooseSources", "popover.copyTrack",
+                        "popover.copyLink", "popover.progress", "settings.preview"] {
+                let value = table.strings[key] ?? ""
+                XCTAssertFalse(value.isEmpty, "\(table.code).\(key)")
+                XCTAssertFalse(value.contains("Apple Music"), "\(table.code).\(key) is specific to one player")
+            }
+            XCTAssertNotEqual(table.strings["sharing.enabled"], table.strings["sharing.private"])
+        }
     }
 
     func testLookupAndFallback() {

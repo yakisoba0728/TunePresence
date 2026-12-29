@@ -5,6 +5,7 @@ import TunePresenceL10n
 /// External links shown in the app.
 enum AppLinks {
     static let repository = URL(string: "https://github.com/yakisoba0728/TunePresence")!
+    static let extensionGuide = repository.appendingPathComponent("tree/main/extension")
 }
 
 
@@ -31,7 +32,7 @@ struct AccentPalette: Equatable {
 
     /// A readable tint of the accent for text on the given appearance.
     func textColor(for scheme: ColorScheme) -> Color {
-        primaryColor.mix(with: scheme == .dark ? .white : .black, by: scheme == .dark ? 0.34 : 0.16)
+        primaryColor.mix(with: scheme == .dark ? .white : .black, by: scheme == .dark ? 0.55 : 0.44)
     }
 }
 
@@ -75,7 +76,7 @@ struct AppMark: View {
                 .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
         }
         .frame(width: size, height: size)
-        .shadow(color: Theme.pink.opacity(0.35), radius: size * 0.25, y: size * 0.1)
+        .accessibilityHidden(true)
     }
 }
 
@@ -127,11 +128,13 @@ struct ConnectionPill: View {
 
 /// Button style that gently shrinks while pressed.
 struct PressButtonStyle: SwiftUI.ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.65), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isPressed)
     }
 }
 
@@ -149,7 +152,7 @@ struct HoverIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(.primary.opacity(hovering ? 0.95 : 0.58))
+                .foregroundStyle(.primary.opacity(hovering ? 1.0 : 0.78))
                 .frame(width: frameSize, height: frameSize)
                 .background(Circle().fill(.primary.opacity(hovering ? 0.075 : 0)))
                 .contentShape(Circle())
@@ -157,37 +160,15 @@ struct HoverIconButton: View {
         .buttonStyle(PressButtonStyle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
+        .accessibilityLabel(help)
         .help(help)
-    }
-}
-
-/// Animated three-bar equalizer used as a badge over the artwork.
-struct EqualizerBadge: View {
-    let playing: Bool
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !playing)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2.5) {
-                ForEach(0..<3, id: \.self) { index in
-                    let phase = Double(index) * 1.3
-                    let wave = playing ? (sin(t * (5.0 + Double(index) * 1.1) + phase) * 0.5 + 0.5) : 0.12
-                    Capsule()
-                        .fill(.white)
-                        .frame(width: 2.5, height: 4 + 10 * wave)
-                }
-            }
-            .frame(width: 34, height: 26)
-            .background(Color.black.opacity(0.36), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-        }
-        .padding(11)
     }
 }
 
 /// Formats seconds as `m:ss` (or `h:mm:ss` for long tracks).
 func formatTime(_ time: TimeInterval) -> String {
-    let total = Int(max(0, time).rounded(.down))
+    guard time.isFinite, time >= 0, time < Double(Int32.max) else { return "0:00" }
+    let total = Int(time)
     let hours = total / 3600
     let minutes = (total % 3600) / 60
     let seconds = total % 60
