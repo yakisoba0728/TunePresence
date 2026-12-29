@@ -74,6 +74,7 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
 
     // All mutable state is accessed under lock. No lock is held across an await.
     private var active: Route?
+    private var selectionGeneration: UInt64 = 0
     private var appleProbe = DesktopProbe()
     private var spotifyProbe = DesktopProbe()
     private var extensionListenerWanted: Bool
@@ -109,15 +110,29 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         }
     }
 
-    public func fetchNowPlaying() async -> NowPlaying? {
+    /// Allocate the sequence number in the same order the controller starts its reads,
+    /// before hopping off the main actor to probe players. A slower earlier read must not
+    /// change the route for transport or artwork after a new presentation has opened.
+    @MainActor public func fetchNowPlaying() async -> NowPlaying? {
+        let generation = lock.withLock {
+            selectionGeneration &+= 1
+            return selectionGeneration
+        }
+        return await selectSource(generation: generation)
+    }
+
+    private func selectSource(generation: UInt64) async -> NowPlaying? {
         let prefs = preferencesProvider()
+        guard lock.withLock({ generation == selectionGeneration }) else { return nil }
         updateExtensionListener(prefs.browserExtension)
         var candidates = SourceSelector.Candidates(prefs)
         if prefs.browserExtension {
             candidates.consider(await extensionBridge.fetchNowPlaying(), from: .extensionBridge)
+            guard lock.withLock({ generation == selectionGeneration }) else { return nil }
         }
         if candidates.needsMore, prefs.appleMusic {
-            let sample = await desktopSnapshot(appleMusic, probe: \.appleProbe)
+            let sample = await desktopSnapshot(appleMusic, probe: \.appleProbe, generation: generation)
+            guard lock.withLock({ generation == selectionGeneration }) else { return nil }
             candidates.consider(sample, from: .appleMusic)
         }
 
@@ -125,7 +140,8 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         // for Spotify, and skip the system framework while any higher-priority source plays.
         let spotifyRunning = candidates.needsMore && prefs.spotify && SpotifyBridge.isRunning
         if spotifyRunning {
-            let sample = await desktopSnapshot(spotify, probe: \.spotifyProbe)
+            let sample = await desktopSnapshot(spotify, probe: \.spotifyProbe, generation: generation)
+            guard lock.withLock({ generation == selectionGeneration }) else { return nil }
             candidates.consider(sample, from: .spotify, spotifyRunning: true)
         }
         if candidates.needsMore, prefs.tidal || prefs.otherApps || prefs.youtubeMusic || (prefs.spotify && !spotifyRunning) {
@@ -134,7 +150,7 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         }
 
         guard let choice = candidates.best, prefs == preferencesProvider() else {
-            lock.withLock { active = nil }
+            lock.withLock { if generation == selectionGeneration { active = nil } }
             return nil
         }
         let source: any MusicControlling
@@ -149,15 +165,20 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
             source: source, bridge: choice.source, kind: choice.snapshot.source, key: choice.snapshot.trackKey,
             canControl: choice.source != .extensionBridge && choice.snapshot.isControllable
         )
-        lock.withLock { active = route }
-        return choice.snapshot
+        return lock.withLock {
+            guard generation == selectionGeneration else { return nil }
+            active = route
+            return choice.snapshot
+        }
     }
 
     private func desktopSnapshot(
         _ source: any DesktopPlayer,
-        probe: ReferenceWritableKeyPath<SourceCoordinator, DesktopProbe>
+        probe: ReferenceWritableKeyPath<SourceCoordinator, DesktopProbe>, generation: UInt64
     ) async -> NowPlaying? {
-        let cached = lock.withLock { self[keyPath: probe] }
+        guard let cached = lock.withLock({ generation == selectionGeneration ? self[keyPath: probe] : nil }) else {
+            return nil
+        }
         let now = Date()
         guard cached.needsRead(now: now) else { return cached.snapshot }
         if let anchor = cached.anchor(now: now) {
@@ -168,9 +189,12 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
                 }
                 return sample
             case .unavailable:
-                lock.withLock { self[keyPath: probe].invalidate() }
+                lock.withLock {
+                    if self[keyPath: probe].revision == cached.revision { self[keyPath: probe].invalidate() }
+                }
                 return nil
-            case .needsMetadata: break
+            case .needsMetadata:
+                guard lock.withLock({ generation == selectionGeneration }) else { return nil }
             }
         }
         let sample = await source.fetchNowPlaying()
@@ -178,8 +202,9 @@ public final class SourceCoordinator: MusicControlling, @unchecked Sendable {
         return sample
     }
 
-    func invalidateDesktop(_ source: SelectedSource? = nil) {
+    func invalidateDesktop(_ source: SelectedSource? = nil, supersedeSelection: Bool = false) {
         lock.withLock {
+            if supersedeSelection { selectionGeneration &+= 1 }
             if source == nil || source == .appleMusic { appleProbe.invalidate() }
             if source == nil || source == .spotify { spotifyProbe.invalidate() }
         }
