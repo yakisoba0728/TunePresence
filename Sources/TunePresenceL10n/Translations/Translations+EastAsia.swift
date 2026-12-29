@@ -127,6 +127,11 @@ enum JapaneseStrings {
 
         // General
         "settings.section.general": "一般",
+        "settings.apply": "適用",
+        "settings.clientID.invalid": "アプリケーションIDは数字のみで入力してください。",
+        "settings.shortcuts": "プレーヤーのショートカット",
+        "settings.spaceKey": "スペース",
+        "settings.refresh.footnote": "再生停止中やプレーヤーが非表示のときは確認頻度を下げます。",
         "settings.menuBar": "メニューバーのアイコン",
         "settings.menubar.always": "常に表示",
         "settings.menubar.whilePlaying": "再生中のみ表示",
@@ -318,6 +323,11 @@ enum ChineseSimplifiedStrings {
 
         // General
         "settings.section.general": "通用",
+        "settings.apply": "应用",
+        "settings.clientID.invalid": "应用程序 ID 只能包含数字。",
+        "settings.shortcuts": "播放器快捷键",
+        "settings.spaceKey": "空格键",
+        "settings.refresh.footnote": "未播放音乐或播放器隐藏时，应用会降低检查频率。",
         "settings.menuBar": "菜单栏图标",
         "settings.menubar.always": "始终显示",
         "settings.menubar.whilePlaying": "仅在播放时显示",
@@ -509,6 +519,11 @@ enum ChineseTraditionalStrings {
 
         // General
         "settings.section.general": "一般",
+        "settings.apply": "套用",
+        "settings.clientID.invalid": "應用程式 ID 只能包含數字。",
+        "settings.shortcuts": "播放器快速鍵",
+        "settings.spaceKey": "空白鍵",
+        "settings.refresh.footnote": "沒有播放音樂或播放器隱藏時，應用程式會降低檢查頻率。",
         "settings.menuBar": "選單列圖示",
         "settings.menubar.always": "永遠顯示",
         "settings.menubar.whilePlaying": "僅在播放時顯示",
@@ -700,6 +715,11 @@ enum VietnameseStrings {
 
         // General
         "settings.section.general": "Chung",
+        "settings.apply": "Áp dụng",
+        "settings.clientID.invalid": "ID ứng dụng chỉ được chứa chữ số.",
+        "settings.shortcuts": "Phím tắt trình phát",
+        "settings.spaceKey": "Phím cách",
+        "settings.refresh.footnote": "Ứng dụng kiểm tra ít thường xuyên hơn khi nhạc không phát hoặc trình phát bị ẩn.",
         "settings.menuBar": "Biểu tượng thanh menu",
         "settings.menubar.always": "Luôn hiển thị",
         "settings.menubar.whilePlaying": "Chỉ khi đang phát",
@@ -891,6 +911,11 @@ enum ThaiStrings {
 
         // General
         "settings.section.general": "ทั่วไป",
+        "settings.apply": "นำไปใช้",
+        "settings.clientID.invalid": "รหัสแอปต้องเป็นตัวเลขเท่านั้น",
+        "settings.shortcuts": "ปุ่มลัดของเครื่องเล่น",
+        "settings.spaceKey": "สเปซบาร์",
+        "settings.refresh.footnote": "แอปจะตรวจสอบน้อยลงเมื่อไม่ได้เล่นเพลงหรือซ่อนเครื่องเล่นไว้",
         "settings.menuBar": "ไอคอนแถบเมนู",
         "settings.menubar.always": "แสดงเสมอ",
         "settings.menubar.whilePlaying": "แสดงเฉพาะขณะเล่น",
@@ -1082,6 +1107,11 @@ enum IndonesianStrings {
 
         // General
         "settings.section.general": "Umum",
+        "settings.apply": "Terapkan",
+        "settings.clientID.invalid": "Masukkan ID aplikasi dalam angka saja.",
+        "settings.shortcuts": "Pintasan pemutar",
+        "settings.spaceKey": "Spasi",
+        "settings.refresh.footnote": "Aplikasi lebih jarang memeriksa saat musik berhenti atau pemutar tersembunyi.",
         "settings.menuBar": "Ikon bilah menu",
         "settings.menubar.always": "Selalu tampilkan",
         "settings.menubar.whilePlaying": "Hanya saat memutar",

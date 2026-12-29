@@ -125,6 +125,11 @@ enum RussianStrings {
 
         // General
         "settings.section.general": "Основные",
+        "settings.apply": "Применить",
+        "settings.clientID.invalid": "Идентификатор приложения должен содержать только цифры.",
+        "settings.shortcuts": "Горячие клавиши плеера",
+        "settings.spaceKey": "Пробел",
+        "settings.refresh.footnote": "Когда музыка не играет или плеер скрыт, приложение проверяет изменения реже.",
         "settings.menuBar": "Значок в строке меню",
         "settings.menubar.always": "Показывать всегда",
         "settings.menubar.whilePlaying": "Только во время воспроизведения",
@@ -315,6 +320,11 @@ enum UkrainianStrings {
 
         // General
         "settings.section.general": "Загальні",
+        "settings.apply": "Застосувати",
+        "settings.clientID.invalid": "Ідентифікатор застосунку має містити лише цифри.",
+        "settings.shortcuts": "Клавіатурні скорочення програвача",
+        "settings.spaceKey": "Пробіл",
+        "settings.refresh.footnote": "Коли музика не грає або програвач приховано, застосунок рідше перевіряє зміни.",
         "settings.menuBar": "Значок у рядку меню",
         "settings.menubar.always": "Показувати завжди",
         "settings.menubar.whilePlaying": "Лише під час відтворення",
@@ -505,6 +515,11 @@ enum PolishStrings {
 
         // General
         "settings.section.general": "Ogólne",
+        "settings.apply": "Zastosuj",
+        "settings.clientID.invalid": "Identyfikator aplikacji może zawierać tylko cyfry.",
+        "settings.shortcuts": "Skróty odtwarzacza",
+        "settings.spaceKey": "Spacja",
+        "settings.refresh.footnote": "Gdy muzyka nie jest odtwarzana lub odtwarzacz jest ukryty, aplikacja sprawdza zmiany rzadziej.",
         "settings.menuBar": "Ikona na pasku menu",
         "settings.menubar.always": "Zawsze widoczna",
         "settings.menubar.whilePlaying": "Tylko podczas odtwarzania",
@@ -695,6 +710,11 @@ enum SwedishStrings {
 
         // General
         "settings.section.general": "Allmänt",
+        "settings.apply": "Använd",
+        "settings.clientID.invalid": "App-ID får bara innehålla siffror.",
+        "settings.shortcuts": "Kortkommandon i spelaren",
+        "settings.spaceKey": "Mellanslag",
+        "settings.refresh.footnote": "Appen söker mer sällan efter ändringar när ingen musik spelas eller spelaren är dold.",
         "settings.menuBar": "Ikon i menyraden",
         "settings.menubar.always": "Visa alltid",
         "settings.menubar.whilePlaying": "Endast vid uppspelning",
@@ -885,6 +905,11 @@ enum TurkishStrings {
 
         // General
         "settings.section.general": "Genel",
+        "settings.apply": "Uygula",
+        "settings.clientID.invalid": "Uygulama kimliğini yalnızca rakamlarla gir.",
+        "settings.shortcuts": "Oynatıcı kısayolları",
+        "settings.spaceKey": "Boşluk",
+        "settings.refresh.footnote": "Müzik çalmıyorken veya oynatıcı gizliyken uygulama daha seyrek kontrol eder.",
         "settings.menuBar": "Menü çubuğu simgesi",
         "settings.menubar.always": "Her zaman göster",
         "settings.menubar.whilePlaying": "Yalnızca çalarken",
@@ -1075,6 +1100,11 @@ enum ArabicStrings {
 
         // General
         "settings.section.general": "عام",
+        "settings.apply": "تطبيق",
+        "settings.clientID.invalid": "أدخل معرّف التطبيق بالأرقام فقط.",
+        "settings.shortcuts": "اختصارات المشغّل",
+        "settings.spaceKey": "مسافة",
+        "settings.refresh.footnote": "يتحقق التطبيق بوتيرة أقل عند توقف تشغيل الموسيقى أو إخفاء المشغّل.",
         "settings.menuBar": "أيقونة شريط القوائم",
         "settings.menubar.always": "إظهار دائمًا",
         "settings.menubar.whilePlaying": "أثناء التشغيل فقط",
@@ -1265,6 +1295,11 @@ enum HindiStrings {
 
         // General
         "settings.section.general": "सामान्य",
+        "settings.apply": "लागू करें",
+        "settings.clientID.invalid": "ऐप्लिकेशन आईडी में सिर्फ़ अंक दर्ज करें।",
+        "settings.shortcuts": "प्लेयर शॉर्टकट",
+        "settings.spaceKey": "स्पेस",
+        "settings.refresh.footnote": "संगीत न चलने पर या प्लेयर छिपने पर ऐप कम बार जाँचता है।",
         "settings.menuBar": "मेन्यू बार आइकन",
         "settings.menubar.always": "हमेशा दिखाएँ",
         "settings.menubar.whilePlaying": "केवल चलने के दौरान",

@@ -124,6 +124,11 @@ enum KoreanStrings {
 
         // General
         "settings.section.general": "일반",
+        "settings.apply": "적용",
+        "settings.clientID.invalid": "애플리케이션 ID는 숫자로만 입력하세요.",
+        "settings.shortcuts": "플레이어 단축키",
+        "settings.spaceKey": "스페이스 바",
+        "settings.refresh.footnote": "재생이 멈추거나 플레이어 창이 숨겨지면 확인 주기를 늘려 전력을 아낍니다.",
         "settings.menuBar": "메뉴 바 아이콘",
         "settings.menubar.always": "항상 표시",
         "settings.menubar.whilePlaying": "재생 중에만 표시",
