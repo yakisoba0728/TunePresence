@@ -8,6 +8,17 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 
+test('connector icons match the declared sizes', () => {
+  const folder = join(__dirname, '../../extension');
+  const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8'));
+  for (const size of [16, 32, 48, 128]) {
+    const png = readFileSync(join(folder, manifest.icons[size]));
+    assert.equal(png.toString('ascii', 1, 4), 'PNG');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+});
+
 function loadScript(name, globals) {
   const source = readFileSync(join(__dirname, '../../extension', name), 'utf8');
   vm.runInNewContext(source, { URL, URLSearchParams, ...globals }, { filename: name });

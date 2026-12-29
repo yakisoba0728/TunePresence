@@ -31,11 +31,27 @@ struct TunePresenceApp: App {
 private struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
 
+    private static let record: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuBarTemplate@2x", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        return image
+    }()
+
     var body: some View {
         let sharing = model.settings.sharingEnabled
-        let symbol = sharing ? (model.controller.isPlaying ? "music.note" : "music.note.list") : "eye.slash"
-        Image(systemName: symbol)
-            .accessibilityLabel(sharing ? "TunePresence" : "TunePresence, " + model.l10n.t("sharing.private"))
+        Group {
+            if !sharing {
+                Image(systemName: "eye.slash")
+            } else if model.controller.isPlaying {
+                if let record = Self.record { Image(nsImage: record) }
+                else { Image(systemName: "music.note") }
+            } else {
+                Image(systemName: "music.note.list")
+            }
+        }
+        .accessibilityLabel(sharing ? "TunePresence" : "TunePresence, " + model.l10n.t("sharing.private"))
     }
 }
 

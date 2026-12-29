@@ -1,12 +1,12 @@
 #!/usr/bin/env swift
 // Converts a square source image into a macOS-style rounded app icon and an .icns file.
-// Usage: swift scripts/make_icon.swift <source-image> <output.icns>
+// Usage: swift scripts/make_icon.swift <source-image> <output.icns> [docs-icon.png] [connector-icons-directory]
 import AppKit
 import CoreGraphics
 import Foundation
 
 guard CommandLine.arguments.count >= 3 else {
-    fputs("usage: make_icon.swift <source-image> <output.icns>\n", stderr)
+    fputs("usage: make_icon.swift <source-image> <output.icns> [docs-icon.png] [connector-icons-directory]\n", stderr)
     exit(1)
 }
 
@@ -21,12 +21,12 @@ guard let sourceImage = NSImage(contentsOfFile: sourcePath),
 }
 
 let canvas: CGFloat = 1024
-let inset: CGFloat = 100
-let contentSize: CGFloat = canvas - inset * 2
-let radius: CGFloat = contentSize * 0.2237
 
-func renderIcon(size: CGFloat) -> NSImage {
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
+func renderIcon(size: CGFloat, compact: Bool = false) -> Data {
+    let inset: CGFloat = compact ? 32 : (size <= 32 ? 72 : 100)
+    let contentSize: CGFloat = canvas - inset * 2
+    let radius: CGFloat = contentSize * 0.2237
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     guard let ctx = CGContext(
         data: nil,
         width: Int(size),
@@ -46,7 +46,7 @@ func renderIcon(size: CGFloat) -> NSImage {
 
     // Soft drop shadow under the icon tile.
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 26, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.35))
+    ctx.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 26 * scale, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.35))
     ctx.addPath(path)
     ctx.setFillColor(CGColor(red: 0.08, green: 0.06, blue: 0.16, alpha: 1))
     ctx.fillPath()
@@ -56,22 +56,13 @@ func renderIcon(size: CGFloat) -> NSImage {
     ctx.saveGState()
     ctx.addPath(path)
     ctx.clip()
-    let aspect = CGFloat(cgSource.width) / CGFloat(cgSource.height)
-    var drawRect = rect
-    if aspect > 1 {
-        let height = contentSize / aspect
-        drawRect = CGRect(x: inset, y: inset + (contentSize - height) / 2, width: contentSize, height: height)
-    } else if aspect < 1 {
-        let width = contentSize * aspect
-        drawRect = CGRect(x: inset + (contentSize - width) / 2, y: inset, width: width, height: contentSize)
-    }
-    ctx.draw(cgSource, in: drawRect)
+    ctx.draw(cgSource, in: rect)
 
     // Subtle top highlight for depth.
     let highlight = CGGradient(
         colorsSpace: colorSpace,
         colors: [
-            CGColor(red: 1, green: 1, blue: 1, alpha: 0.22),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0.05),
             CGColor(red: 1, green: 1, blue: 1, alpha: 0.0),
         ] as CFArray,
         locations: [0, 1]
@@ -90,14 +81,8 @@ func renderIcon(size: CGFloat) -> NSImage {
     ctx.setLineWidth(3)
     ctx.strokePath()
 
-    guard let cgImage = ctx.makeImage() else { fatalError("could not render icon") }
-    return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
-}
-
-func pngData(from image: NSImage) -> Data {
-    guard let tiff = image.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiff),
-          let data = rep.representation(using: .png, properties: [:]) else {
+    guard let cgImage = ctx.makeImage(),
+          let data = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
         fatalError("could not encode PNG")
     }
     return data
@@ -105,6 +90,8 @@ func pngData(from image: NSImage) -> Data {
 
 let iconsetURL = fileManager.temporaryDirectory.appendingPathComponent("TunePresence-\(UUID().uuidString).iconset")
 try fileManager.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
+
+defer { try? fileManager.removeItem(at: iconsetURL) }
 
 let entries: [(name: String, pixels: CGFloat)] = [
     ("icon_16x16.png", 16), ("icon_16x16@2x.png", 32),
@@ -115,8 +102,7 @@ let entries: [(name: String, pixels: CGFloat)] = [
 ]
 
 for entry in entries {
-    let image = renderIcon(size: entry.pixels)
-    try pngData(from: image).write(to: iconsetURL.appendingPathComponent(entry.name))
+    try renderIcon(size: entry.pixels).write(to: iconsetURL.appendingPathComponent(entry.name))
 }
 
 let iconutil = Process()
@@ -124,10 +110,21 @@ iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 iconutil.arguments = ["-c", "icns", iconsetURL.path, "-o", outputPath]
 try iconutil.run()
 iconutil.waitUntilExit()
-try? fileManager.removeItem(at: iconsetURL)
 
 if iconutil.terminationStatus != 0 {
     fputs("error: iconutil failed\n", stderr)
     exit(1)
 }
 print("wrote \(outputPath)")
+
+if CommandLine.arguments.count >= 4 {
+    try renderIcon(size: 512).write(to: URL(fileURLWithPath: CommandLine.arguments[3]))
+}
+if CommandLine.arguments.count >= 5 {
+    let directory = URL(fileURLWithPath: CommandLine.arguments[4], isDirectory: true)
+    try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    for size in [16, 32, 48, 128] {
+        try renderIcon(size: CGFloat(size), compact: true)
+            .write(to: directory.appendingPathComponent("icon-\(size).png"))
+    }
+}
