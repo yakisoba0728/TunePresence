@@ -107,10 +107,6 @@ private struct PlayerPanel: View {
                 .ignoresSafeArea()
         }
         .localizedLayoutDirection(l10n)
-        .task(id: active ? item?.trackKey : nil) {
-            guard active else { return }
-            model.artworkStore.load(for: item, remoteURL: model.settings.sharingEnabled ? controller.artworkURL : nil)
-        }
         .task(id: copiedAt) {
             guard copiedAt != nil else { return }
             try? await Task.sleep(for: .seconds(1.5))

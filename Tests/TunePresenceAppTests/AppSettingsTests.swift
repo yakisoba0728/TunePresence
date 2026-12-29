@@ -53,6 +53,46 @@ final class AppSettingsTests: XCTestCase {
         }
     }
 
+    func testAppleMusicArtworkPreloadIsOptInAndOnlyNotifiesOnChange() async {
+        withSuite { defaults in
+            let settings = AppSettings(defaults: defaults)
+            XCTAssertFalse(settings.preloadAppleMusicArtwork)
+            var events = [Bool]()
+            settings.onArtworkPreloadChange = { events.append(defaults.bool(forKey: "preloadAppleMusicArtwork")) }
+            settings.preloadAppleMusicArtwork = false
+            settings.preloadAppleMusicArtwork = true
+            settings.preloadAppleMusicArtwork = true
+            XCTAssertEqual(events, [true])
+            XCTAssertTrue(AppSettings(defaults: defaults).preloadAppleMusicArtwork)
+            settings.preloadAppleMusicArtwork = false
+            XCTAssertEqual(events, [true, false])
+            XCTAssertFalse(AppSettings(defaults: defaults).preloadAppleMusicArtwork)
+        }
+    }
+
+    func testAppleMusicPreloadRequiresSharingSourceAndCatalogWithoutErasingOptIn() async {
+        withSuite { defaults in
+            let settings = AppSettings(defaults: defaults)
+            settings.presence.sourceAppleMusic = true
+            settings.presence.useCatalogArtwork = true
+            XCTAssertTrue(settings.canPreloadAppleMusicArtwork)
+            settings.preloadAppleMusicArtwork = true
+            settings.sharingEnabled = false
+            XCTAssertFalse(settings.canPreloadAppleMusicArtwork)
+            settings.sharingEnabled = true
+            settings.presence.sourceAppleMusic = false
+            XCTAssertFalse(settings.canPreloadAppleMusicArtwork)
+            settings.presence.sourceAppleMusic = true
+            settings.presence.useCatalogArtwork = false
+            XCTAssertFalse(settings.canPreloadAppleMusicArtwork)
+            let restored = AppSettings(defaults: defaults)
+            XCTAssertTrue(restored.preloadAppleMusicArtwork)
+            XCTAssertFalse(restored.canPreloadAppleMusicArtwork)
+            restored.presence.useCatalogArtwork = true
+            XCTAssertTrue(restored.canPreloadAppleMusicArtwork)
+        }
+    }
+
     func testPrivateModePersistsWithoutChangingPlayerSettings() async {
         withSuite { defaults in
             let settings = AppSettings(defaults: defaults)
@@ -80,6 +120,7 @@ final class AppSettingsTests: XCTestCase {
             let settings = AppSettings(defaults: defaults)
             XCTAssertEqual(settings.presence, legacy)
             XCTAssertTrue(settings.hasCompletedOnboarding)
+            XCTAssertFalse(settings.preloadAppleMusicArtwork)
         }
     }
 }

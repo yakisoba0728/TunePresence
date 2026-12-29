@@ -101,6 +101,8 @@ enum EnglishStrings {
         "settings.section.artwork": "Album Artwork",
         "settings.catalogArtwork": "Match artwork from Apple Music catalog",
         "settings.catalogArtwork.footnote": "Uses the public iTunes Search API to find the official cover and track link.",
+        "settings.preloadAppleMusicArtwork": "Preload Apple Music covers",
+        "settings.preloadAppleMusicArtwork.footnote": "While the player is hidden, TunePresence can download the matched cover from Apple. Requires Apple Music, Discord sharing and catalog matching.",
         "settings.localArtwork": "Upload local artwork when there is no match",
         "settings.localArtwork.footnote": "Sends the cover image from Music to the selected image host. Useful for local files that are not in the Apple Music catalog.",
         "settings.catalogRegion": "Catalog region",

@@ -53,13 +53,25 @@ public enum SafeURL {
 
 /// Downloads images only from public HTTPS URLs and re-validates every redirect target.
 public enum SafeImageDownloader {
+    /// Background preparation is limited to Apple catalog artwork, including on redirects.
+    public static func isAppleArtwork(_ url: URL?) -> Bool {
+        guard SafeURL.isPublicHTTPS(url), let host = url?.host?.lowercased() else { return false }
+        return host.hasSuffix(".mzstatic.com")
+    }
+
     public static func data(
         from urlString: String?,
         maxBytes: Int = 8 * 1024 * 1024,
-        timeout: TimeInterval = 6
+        timeout: TimeInterval = 6,
+        appleArtworkOnly: Bool = false
     ) async -> Data? {
         guard let valid = SafeURL.validate(urlString), let url = URL(string: valid) else { return nil }
+        guard !appleArtworkOnly || isAppleArtwork(url) else { return nil }
         let configuration = URLSessionConfiguration.ephemeral
+        if appleArtworkOnly {
+            configuration.allowsConstrainedNetworkAccess = false
+            configuration.allowsExpensiveNetworkAccess = false
+        }
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout + 2
         configuration.waitsForConnectivity = false
@@ -69,16 +81,18 @@ public enum SafeImageDownloader {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("TunePresence/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-        return await download(request, configuration: configuration, maxBytes: maxBytes)
+        return await download(request, configuration: configuration, maxBytes: maxBytes, appleArtworkOnly: appleArtworkOnly)
     }
 
     /// Apply the byte limit while the body arrives, including when the size is unknown.
-    static func download(_ request: URLRequest, configuration: URLSessionConfiguration, maxBytes: Int) async -> Data? {
+    static func download(
+        _ request: URLRequest, configuration: URLSessionConfiguration, maxBytes: Int, appleArtworkOnly: Bool = false
+    ) async -> Data? {
         guard let (data, http) = try? await HTTPBodyLimit.data(
             for: request,
             configuration: configuration,
             maxBytes: maxBytes,
-            allowRedirect: { SafeURL.isPublicHTTPS($0) }
+            allowRedirect: { appleArtworkOnly ? isAppleArtwork($0) : SafeURL.isPublicHTTPS($0) }
         ), (200..<300).contains(http.statusCode), !data.isEmpty else { return nil }
         return data
     }

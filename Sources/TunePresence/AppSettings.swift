@@ -24,6 +24,7 @@ final class AppSettings {
         static let menuBarMode = "menuBarIconMode"
         static let sharing = "sharingEnabled"
         static let autoUpdateCheck = "checkForUpdatesAutomatically"
+        static let preloadAppleMusicArtwork = "preloadAppleMusicArtwork"
     }
 
     private let defaults: UserDefaults
@@ -38,6 +39,7 @@ final class AppSettings {
 
     @ObservationIgnored var onAutomaticCheckChange: (() -> Void)?
     @ObservationIgnored var onSharingChange: ((Bool) -> Void)?
+    @ObservationIgnored var onArtworkPreloadChange: (() -> Void)?
 
     /// Independent of playback. A paused session stays paused across quits and updates.
     var sharingEnabled: Bool {
@@ -89,6 +91,19 @@ final class AppSettings {
         }
     }
 
+    /// Download a catalog match from Apple while the player is hidden. Local covers are independent.
+    var preloadAppleMusicArtwork: Bool {
+        didSet {
+            guard preloadAppleMusicArtwork != oldValue else { return }
+            defaults.set(preloadAppleMusicArtwork, forKey: Keys.preloadAppleMusicArtwork)
+            onArtworkPreloadChange?()
+        }
+    }
+
+    var canPreloadAppleMusicArtwork: Bool {
+        sharingEnabled && presence.sourceAppleMusic && presence.useCatalogArtwork
+    }
+
     /// Mirrors `SMAppService.mainApp.status == .enabled`.
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String?
@@ -99,6 +114,7 @@ final class AppSettings {
         self.usesSystemServices = suite == nil
         self.defaults = defaults
         self.sharingEnabled = (defaults.object(forKey: Keys.sharing) as? Bool) ?? true
+        self.preloadAppleMusicArtwork = defaults.bool(forKey: Keys.preloadAppleMusicArtwork)
         var loaded: PresenceOptions
         if let data = defaults.data(forKey: Keys.presence),
            let decoded = try? JSONDecoder().decode(PresenceOptions.self, from: data) {
