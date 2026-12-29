@@ -12,15 +12,15 @@
  *  - Read-only: never installs Media Session action handlers, never touches playback, never calls
  *    into page scripts.
  *  - Never lets an exception escape into the page.
- *  - Sends immediately when something changes and a heartbeat at least every 2 s while a track is
- *    loaded, so the app's 6 s staleness window never expires mid-track.
- *  - Reports "stopped" once when nothing is loaded, and again on pagehide / beforeunload.
+ *  - Media events wake the script immediately. Heartbeats are 2 s while playing and 8 s paused.
+ *  - Reports "stopped" once per idle period and suspends all polling on pagehide.
  */
 (() => {
-  const TICK_MS = 1000;                                  // how often the player is inspected
-  const HEARTBEAT_MS = 2000;                             // the app treats playing updates as stale after 6 s
-  const HEARTBEAT_AFTER_MS = HEARTBEAT_MS - TICK_MS / 2; // 1.5 s: heartbeats land 1.5–2.0 s apart
-  const DEDUPE_MS = 1500;                                // identical payloads are never repeated faster
+  const PLAYING_HEARTBEAT_MS = 2000; // the app drops playing updates after 6 s
+  const PAUSED_HEARTBEAT_MS = 8000;   // under the app's 12 s "connected" indicator
+  const IDLE_CHECK_MS = 4000;
+  const HIDDEN_IDLE_CHECK_MS = 12000;
+  const MEDIA_SETTLE_MS = 500; // the player's metadata can lag a play or pause event
   const SEEK_JUMP_SECONDS = 1.5;                         // position jump from the expected value that counts as a seek
   const MAX_TEXT = 256;                                  // the app rejects bodies over 16 KB; keep fields compact
   const MAX_URL = 1024;                                  // the app drops URLs longer than this
@@ -204,7 +204,7 @@
    * YouTube Music. The player bar always shows a title (even before anything has played), so its
    * "paused" hint is only trusted when the <video> element actually holds a track.
    */
-  function readYouTubeMusic() {
+  function readYouTubeMusic(media) {
     const bar = pick(['ytmusic-player-bar']);
     if (!bar) return null;
 
@@ -231,7 +231,7 @@
     if (button) {
       const label = (button.getAttribute('title') || button.getAttribute('aria-label') || '').toLowerCase();
       if (label.includes('pause')) state = 'playing';
-      else if (label.includes('play') && isMidTrack(pick(['video, audio']))) state = 'paused';
+      else if (label.includes('play') && isMidTrack(media)) state = 'paused';
     }
 
     return { title, artist, album, artworkURL, state };
@@ -297,9 +297,9 @@
     return { title, artist, album: '', artworkURL, state: null };
   }
 
-  function readSiteFallback() {
+  function readSiteFallback(media) {
     try {
-      if (source === 'youtube-music') return readYouTubeMusic();
+      if (source === 'youtube-music') return readYouTubeMusic(media);
       if (source === 'spotify') return readSpotify();
       if (source === 'tidal') return readTidal();
     } catch { /* the SPA is mid-render; treat as "no fallback" this tick */ }
@@ -382,10 +382,17 @@
   /** Current now-playing payload, or null when nothing is loaded. */
   function collect() {
     const media = findMediaElement();
-    const sessionMetadata = readMediaSessionMetadata();
     const sessionState = readMediaSessionState();
     if (sessionState) sessionStateSeen = true;
-    const dom = readSiteFallback();
+    const playing = media && !media.paused && !media.ended;
+    if (sessionStateSeen && !sessionState && !playing) return null;
+
+    // Avoid scanning a large SPA's player bar when it cannot contribute any fields.
+    const sessionMetadata = readMediaSessionMetadata();
+    const needsDOMState = !sessionState && !playing && !isMidTrack(media);
+    const needsDOMMetadata = !sessionMetadata || !sessionMetadata.artist || !sessionMetadata.artworkURL
+      || (source === 'youtube-music' && !sessionMetadata.album);
+    const dom = needsDOMState || needsDOMMetadata ? readSiteFallback(media) : null;
 
     const metadata = mergeMetadata(sessionMetadata, dom);
     if (!metadata) return null;
@@ -448,7 +455,7 @@
       chrome.runtime.sendMessage(message, () => {
         // Reading lastError silences "Unchecked runtime.lastError" when the service worker is
         // restarting or the extension was reloaded while this tab stayed open.
-        void chrome.runtime.lastError;
+        try { void chrome.runtime.lastError; } catch { /* invalidated context */ }
       });
     } catch { /* extension context went away mid-call; the next tick shuts down */ }
   }
@@ -458,13 +465,12 @@
   // ---------------------------------------------------------------------------------------------
 
   let timerId = null;
-  let started = false;
-  let observedMedia = null;
-  let lastSignature = '';        // signature of the last now-playing payload sent ('' = none)
-  let lastSentAt = 0;            // performance.now() of the last now-playing send
-  let lastSentPosition = null;   // media position (s) included in the last send
-  let stopReported = false;      // true once "stopped" has been reported for the current idle period
-  let unloadStopped = false;     // guards against pagehide + beforeunload both firing
+  let suspended = false;
+  let eventPending = false;
+  let lastSignature = '';
+  let lastSentAt = 0;
+  let lastSentPosition = null;
+  let stopReported = false;
 
   function didSeek(payload, sinceLastMs) {
     if (lastSentPosition === null || typeof payload.position !== 'number') return false;
@@ -472,121 +478,97 @@
     return Math.abs(payload.position - expected) > SEEK_JUMP_SECONDS;
   }
 
-  function tick() {
-    if (!isContextAlive()) {
-      shutdown();
-      return;
-    }
-    syncMediaListeners();
+  function reportStopped() {
+    if (stopReported) return;
+    const hadTrack = lastSignature !== '';
+    lastSignature = '';
+    lastSentAt = 0;
+    lastSentPosition = null;
+    stopReported = true;
+    sendMessage({ type: 'tp-stopped', source, hadTrack });
+  }
 
-    let payload = null;
-    try { payload = collect(); } catch { payload = null; }
-
+  /** Return the delay until the next check. Unrelated media events must not postpone heartbeats. */
+  function poll() {
+    const payload = collect();
     if (!payload) {
-      // Nothing is loaded. Clear a previously reported track; a tab that has been idle since it
-      // loaded reports "stopped" exactly once.
-      const hadTrack = lastSignature !== '';
-      if (hadTrack || !stopReported) {
-        lastSignature = '';
-        lastSentAt = 0;
-        lastSentPosition = null;
-        stopReported = true;
-        sendMessage({ type: 'tp-stopped', source, hadTrack });
-      }
-      return;
+      reportStopped();
+      return document.hidden ? HIDDEN_IDLE_CHECK_MS : IDLE_CHECK_MS;
     }
 
     const now = performance.now();
     const signature = signatureOf(payload);
-    const changed = signature !== lastSignature;
     const sinceLast = now - lastSentAt;
-
-    if (!changed) {
-      // Identical payload: re-send it as a heartbeat once it is due, never sooner than DEDUPE_MS.
-      // A position jump (the user seeked) is also sent right away so the progress bar catches up.
-      const heartbeatDue = sinceLast >= HEARTBEAT_AFTER_MS && sinceLast >= DEDUPE_MS;
-      const seeked = sinceLast >= DEDUPE_MS && didSeek(payload, sinceLast);
-      if (!heartbeatDue && !seeked) return;
+    const playing = payload.state === 'playing';
+    const heartbeat = playing ? PLAYING_HEARTBEAT_MS : PAUSED_HEARTBEAT_MS;
+    if (signature !== lastSignature || sinceLast >= heartbeat || didSeek(payload, sinceLast)) {
+      lastSignature = signature;
+      lastSentAt = now;
+      lastSentPosition = typeof payload.position === 'number' ? payload.position : null;
+      stopReported = false;
+      sendMessage({ type: 'tp-now-playing', payload });
     }
 
-    lastSignature = signature;
-    lastSentAt = now;
-    lastSentPosition = typeof payload.position === 'number' ? payload.position : null;
-    stopReported = false;
-    sendMessage({ type: 'tp-now-playing', payload });
+    // MediaSession-only players can change without a DOM media event. Keep a slower fallback
+    // check while paused, even if the tab is in the background.
+    const checkInterval = playing ? PLAYING_HEARTBEAT_MS : IDLE_CHECK_MS;
+    return Math.max(50, Math.min(checkInterval, heartbeat - (now - lastSentAt)));
   }
 
+  function cancelTimer() {
+    if (timerId !== null) clearTimeout(timerId);
+    timerId = null;
+    eventPending = false;
+  }
+
+  function tick() {
+    const fromEvent = eventPending;
+    cancelTimer();
+    if (suspended) return;
+    if (!isContextAlive()) {
+      shutdown();
+      return;
+    }
+    let delay = PLAYING_HEARTBEAT_MS;
+    try { delay = poll(); } catch { /* a mid-render DOM read can fail; retry without clearing the track */ }
+    // Give Media Session one more chance to settle before slowing down in a paused or idle tab.
+    if (fromEvent && delay > PLAYING_HEARTBEAT_MS) delay = MEDIA_SETTLE_MS;
+    timerId = setTimeout(tick, delay);
+  }
+
+  // Capture events on the document, including those from newly inserted media elements. Coalesce
+  // same-turn bursts and sample after the site's own handlers have updated Media Session state.
   function onMediaEvent() {
-    try { tick(); } catch { /* never let a listener error escape into the page */ }
+    if (suspended || eventPending) return;
+    cancelTimer();
+    eventPending = true;
+    timerId = setTimeout(tick, 0);
   }
 
-  /** Keeps play/pause/ended/seek listeners attached to whichever media element is currently active. */
-  function syncMediaListeners() {
-    let media = null;
-    try { media = findMediaElement(); } catch { media = null; }
-    if (media === observedMedia) return;
-
-    if (observedMedia) {
-      for (const type of MEDIA_EVENTS) {
-        try { observedMedia.removeEventListener(type, onMediaEvent, true); } catch { /* ignore */ }
-      }
-    }
-    observedMedia = media;
-    if (observedMedia) {
-      for (const type of MEDIA_EVENTS) {
-        try { observedMedia.addEventListener(type, onMediaEvent, true); } catch { /* ignore */ }
-      }
-    }
+  function onPageHide() {
+    suspended = true;
+    cancelTimer();
+    reportStopped();
   }
 
-  /** Best effort while the page is going away: tell the worker this tab's track is gone. */
-  function onUnload() {
-    try {
-      if (unloadStopped) return;
-      unloadStopped = true;
-      const hadTrack = lastSignature !== '';
-      lastSignature = '';
-      lastSentAt = 0;
-      lastSentPosition = null;
-      sendMessage({ type: 'tp-stopped', source, hadTrack });
-    } catch { /* ignore */ }
-  }
-
-  /** The page came back from the back/forward cache: allow unload reporting again and refresh. */
   function onPageShow() {
-    unloadStopped = false;
-    try { tick(); } catch { /* ignore */ }
+    if (!suspended) return;
+    suspended = false;
+    tick();
   }
 
   function shutdown() {
-    if (timerId !== null) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-    if (observedMedia) {
-      for (const type of MEDIA_EVENTS) {
-        try { observedMedia.removeEventListener(type, onMediaEvent, true); } catch { /* ignore */ }
-      }
-      observedMedia = null;
-    }
-    try {
-      window.removeEventListener('pagehide', onUnload, true);
-      window.removeEventListener('beforeunload', onUnload, true);
-      window.removeEventListener('pageshow', onPageShow, true);
-    } catch { /* ignore */ }
+    suspended = true;
+    cancelTimer();
+    for (const type of MEDIA_EVENTS) document.removeEventListener(type, onMediaEvent, true);
+    document.removeEventListener('visibilitychange', onMediaEvent, true);
+    window.removeEventListener('pagehide', onPageHide, true);
+    window.removeEventListener('pageshow', onPageShow, true);
   }
 
-  function start() {
-    if (started) return;
-    started = true;
-    window.addEventListener('pagehide', onUnload, true);
-    window.addEventListener('beforeunload', onUnload, true);
-    window.addEventListener('pageshow', onPageShow, true);
-    try { tick(); } catch { /* ignore */ }
-    timerId = setInterval(() => {
-      try { tick(); } catch { /* never throw into the page */ }
-    }, TICK_MS);
-  }
-
-  start();
+  for (const type of MEDIA_EVENTS) document.addEventListener(type, onMediaEvent, true);
+  document.addEventListener('visibilitychange', onMediaEvent, true);
+  window.addEventListener('pagehide', onPageHide, true);
+  window.addEventListener('pageshow', onPageShow, true);
+  tick();
 })();
