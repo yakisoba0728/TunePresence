@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import os
 
 /// Reads (and controls) the system-wide "Now Playing" session through the private MediaRemote
 /// framework. This is what powers Control Center's now-playing widget, so it covers Tidal, other
@@ -43,8 +42,13 @@ public final class MediaRemoteBridge: MusicControlling, @unchecked Sendable {
     private let getPID: GetPIDFn?
     private let sendCommand: SendCommandFn?
     private let setElapsed: SetElapsedFn?
-    private var lastInfo: [String: Any]?
-    private let logger = Logger(subsystem: "dev.tunepresence.app", category: "mediaremote")
+    private struct Cover {
+        let key: String
+        let data: Data?
+        let url: String?
+    }
+    private var cover: Cover?
+    private static let maxCoverBytes = 8 * 1024 * 1024
 
     /// Whether the MediaRemote framework could be loaded with the required symbols.
     public let isAvailable: Bool
@@ -81,29 +85,41 @@ public final class MediaRemoteBridge: MusicControlling, @unchecked Sendable {
     // MARK: MusicControlling
 
     public func fetchNowPlaying() async -> NowPlaying? {
-        guard isAvailable else { return nil }
-        guard let info = await fetchInfo() else { return nil }
-        let pid = await fetchPID()
-        let now = Date()
-        guard let snapshot = Self.parse(info: info, pid: pid, now: now) else { return nil }
-        lock.lock()
-        lastInfo = info
-        lock.unlock()
+        guard isAvailable, let info = await fetchInfo() else {
+            lock.withLock { cover = nil }
+            return nil
+        }
+        return process(info: info, pid: await fetchPID(), now: Date())
+    }
+
+    /// Save only the validated artwork and its identity, never the entire system dictionary.
+    /// Keeping these in one critical section prevents a new sample changing an old cover's key.
+    func process(info: [String: Any], pid: Int32?, now: Date) -> NowPlaying? {
+        let snapshot = Self.parse(info: info, pid: pid, now: now)
+        let bytes = info[Self.keyArtworkData] as? Data
+        let bounded = bytes.flatMap { !$0.isEmpty && $0.count <= Self.maxCoverBytes ? $0 : nil }
+        lock.withLock {
+            cover = snapshot.map { Cover(key: $0.trackKey, data: bounded, url: $0.artworkURL) }
+        }
         return snapshot
     }
 
     public func fetchArtworkData() async -> Data? {
-        guard isAvailable else { return nil }
-        if lastInfo == nil { _ = await fetchNowPlaying() }
-        lock.lock()
-        let info = lastInfo
-        lock.unlock()
-        guard let info else { return nil }
-        if let data = info[Self.keyArtworkData] as? Data, !data.isEmpty, data.count <= 8 * 1024 * 1024 {
-            return data
-        }
-        guard let raw = info[Self.keyArtworkIdentifier] as? String else { return nil }
-        return await SafeImageDownloader.data(from: raw, maxBytes: 8 * 1024 * 1024)
+        if lock.withLock({ cover == nil }) { _ = await fetchNowPlaying() }
+        guard let key = lock.withLock({ cover?.key }) else { return nil }
+        return await fetchArtworkData(for: key)
+    }
+
+    public func fetchLocalArtworkData(for trackKey: String) async -> Data? {
+        lock.withLock { cover?.key == trackKey ? cover?.data : nil }
+    }
+
+    public func fetchArtworkData(for trackKey: String) async -> Data? {
+        guard let item = lock.withLock({ cover }), item.key == trackKey else { return nil }
+        if let bytes = item.data { return bytes }
+        let bytes = await SafeImageDownloader.data(from: item.url, maxBytes: Self.maxCoverBytes)
+        guard lock.withLock({ cover?.key }) == trackKey else { return nil }
+        return bytes
     }
 
     public func send(_ command: PlaybackCommand) async {
@@ -127,23 +143,17 @@ public final class MediaRemoteBridge: MusicControlling, @unchecked Sendable {
 
     private func fetchInfo() async -> [String: Any]? {
         guard let getInfo else { return nil }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<[String: Any]?, Never>) in
-            let gate = OnceGate<[String: Any]?>(continuation)
-            getInfo(queue) { dictionary in
-                gate.resume(dictionary as? [String: Any])
-            }
-            queue.asyncAfter(deadline: .now() + 1.5) { gate.resume(nil) }
+        return await withCheckedContinuation { continuation in
+            let gate = MediaReply(continuation, queue: queue, timeout: 1.5)
+            getInfo(queue) { dictionary in gate.resume(dictionary as? [String: Any]) }
         }
     }
 
     private func fetchPID() async -> Int32? {
         guard let getPID else { return nil }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
-            let gate = OnceGate<Int32?>(continuation)
-            getPID(queue) { pid in
-                gate.resume(pid > 0 ? pid : nil)
-            }
-            queue.asyncAfter(deadline: .now() + 0.8) { gate.resume(nil) }
+        return await withCheckedContinuation { continuation in
+            let gate = MediaReply(continuation, queue: queue, timeout: 0.8)
+            getPID(queue) { pid in gate.resume(pid > 0 ? pid : nil) }
         }
     }
 
@@ -154,15 +164,19 @@ public final class MediaRemoteBridge: MusicControlling, @unchecked Sendable {
         guard !title.isEmpty else { return nil }
         let artist = info[keyArtist] as? String ?? ""
         let album = info[keyAlbum] as? String ?? ""
-        let duration = max(0, (info[keyDuration] as? NSNumber)?.doubleValue ?? 0)
-        let elapsed = max(0, (info[keyElapsed] as? NSNumber)?.doubleValue ?? 0)
-        let rate = (info[keyRate] as? NSNumber)?.doubleValue ?? 0
+        func value(_ key: String) -> Double {
+            guard let number = (info[key] as? NSNumber)?.doubleValue, number.isFinite else { return 0 }
+            return min(max(0, number), 86_400)
+        }
+        let duration = value(keyDuration)
+        let elapsed = value(keyElapsed)
+        let rate = value(keyRate)
         let isPlaying = rate > 0
         var position = elapsed
         if isPlaying, let timestamp = info[keyTimestamp] as? Date {
             position = elapsed + max(0, now.timeIntervalSince(timestamp)) * rate
         }
-        if duration > 0 { position = min(position, duration) }
+        position = min(position, duration > 0 ? duration : 86_400)
 
         let artworkURL = SafeURL.validate(info[keyArtworkIdentifier] as? String)
         let unique = (info[keyUniqueIdentifier] as? NSNumber)?.stringValue ?? (info[keyUniqueIdentifier] as? String)
@@ -208,5 +222,31 @@ public final class MediaRemoteBridge: MusicControlling, @unchecked Sendable {
         case "org.mozilla.firefox": return "Firefox"
         default: return app.localizedName
         }
+    }
+}
+
+/// The framework callback and deadline run on the same serial dispatch queue. Canceling the
+/// timer on success avoids two extra wakeups per system session poll.
+private final class MediaReply<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T?, Never>?
+    private let timer: DispatchSourceTimer
+
+    init(_ continuation: CheckedContinuation<T?, Never>, queue: DispatchQueue, timeout: TimeInterval) {
+        self.continuation = continuation
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + timeout)
+        timer.setEventHandler { self.resume(nil) }
+        timer.resume()
+    }
+
+    func resume(_ value: T?) {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        guard let waiting else { return }
+        timer.cancel()
+        waiting.resume(returning: value)
     }
 }
