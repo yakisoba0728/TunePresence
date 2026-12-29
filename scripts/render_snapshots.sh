@@ -9,6 +9,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 swift build --product TunePresence
 app="$(swift build --show-bin-path)/TunePresence"
+"$app" --snapshot "$scratch" player-checks
 for variant in playing blue spotify youtube paused empty private airplay settings welcome locale-ko locale-de locale-ar; do
     "$app" --snapshot "$scratch" "$variant"
 done

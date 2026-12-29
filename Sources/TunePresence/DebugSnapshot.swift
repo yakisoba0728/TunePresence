@@ -80,7 +80,7 @@ enum SnapshotRenderer {
 
         let language = variant.hasPrefix("locale-") ? AppLanguage(rawValue: String(variant.dropFirst(7))) : .english
         guard let language, variant.hasPrefix("locale-")
-                || ["playing", "paused", "blue", "airplay", "empty", "settings", "welcome", "youtube", "private", "spotify"].contains(variant)
+                || ["playing", "paused", "blue", "airplay", "empty", "settings", "welcome", "youtube", "private", "spotify", "player-checks"].contains(variant)
         else { fail("Unknown snapshot variant " + variant) }
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { fail(error.localizedDescription) }
@@ -109,6 +109,11 @@ enum SnapshotRenderer {
             state: variant == "paused" ? .paused : .playing,
             trackID: "DEMO-1"
         )
+        if variant == "player-checks" {
+            do { try await DebugPlayerChecks.run(defaults: defaults, track: track) }
+            catch { fail("Player checks failed: \(error)") }
+            return
+        }
         if variant == "youtube" {
             track.title = "Ditto"
             track.artist = "NewJeans"
@@ -140,6 +145,10 @@ enum SnapshotRenderer {
             discordClient: DemoDiscord(), musicRunning: { track.source == .appleMusic },
             discordRunning: { variant != "empty" }
         )
+        if let data = try? Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+            model.snapshotVersion = plist["CFBundleShortVersionString"] as? String
+        }
         let locale = variant.hasPrefix("locale-")
         let suffix = locale ? "-" + language.rawValue : ""
         if variant == "welcome" || locale {
