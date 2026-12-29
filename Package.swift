@@ -24,6 +24,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
+            name: "TunePresenceAppTests",
+            dependencies: ["TunePresence", "TunePresenceCore", "TunePresenceL10n"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
             name: "TunePresenceCoreTests",
             dependencies: ["TunePresenceCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]

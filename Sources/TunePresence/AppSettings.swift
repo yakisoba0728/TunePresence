@@ -22,10 +22,12 @@ final class AppSettings {
         static let language = "language"
         static let onboarding = "hasCompletedOnboarding"
         static let menuBarMode = "menuBarIconMode"
+        static let sharing = "sharingEnabled"
         static let autoUpdateCheck = "checkForUpdatesAutomatically"
     }
 
     private let defaults: UserDefaults
+    private let usesSystemServices: Bool
     private static let imgbbAccount = "imgbb-api-key"
     @ObservationIgnored private let loginItem = LaunchAtLogin()
 
@@ -34,11 +36,22 @@ final class AppSettings {
     /// Called whenever the menu bar icon mode changes.
     @ObservationIgnored var onMenuBarModeChange: ((MenuBarIconMode) -> Void)?
 
+    @ObservationIgnored var onSharingChange: ((Bool) -> Void)?
+
+    /// Independent of playback. A paused session stays paused across quits and updates.
+    var sharingEnabled: Bool {
+        didSet {
+            guard sharingEnabled != oldValue else { return }
+            defaults.set(sharingEnabled, forKey: Keys.sharing)
+            onSharingChange?(sharingEnabled)
+        }
+    }
+
     /// Discord presence options. Persisted as JSON on every change.
     var presence: PresenceOptions {
         didSet {
             guard presence != oldValue else { return }
-            persistPresence()
+            persistPresence(keyChanged: oldValue.imgbbAPIKey != presence.imgbbAPIKey)
             onPresenceChange?(presence)
         }
     }
@@ -78,8 +91,12 @@ final class AppSettings {
     private(set) var launchAtLogin: Bool
     private(set) var launchAtLoginError: String?
 
-    init(defaults: UserDefaults = .standard) {
+    /// Explicit suites are isolated from the real Keychain and login items (tests and snapshots).
+    init(defaults suite: UserDefaults? = nil) {
+        let defaults = suite ?? .standard
+        self.usesSystemServices = suite == nil
         self.defaults = defaults
+        self.sharingEnabled = (defaults.object(forKey: Keys.sharing) as? Bool) ?? true
         var loaded: PresenceOptions
         if let data = defaults.data(forKey: Keys.presence),
            let decoded = try? JSONDecoder().decode(PresenceOptions.self, from: data) {
@@ -87,7 +104,7 @@ final class AppSettings {
         } else {
             loaded = PresenceOptions()
         }
-        if !loaded.imgbbAPIKey.isEmpty {
+        if usesSystemServices, !loaded.imgbbAPIKey.isEmpty {
             // Migrate a key that older versions stored inside the UserDefaults JSON blob.
             Keychain.set(loaded.imgbbAPIKey, account: Self.imgbbAccount)
             loaded.imgbbAPIKey = ""
@@ -95,7 +112,7 @@ final class AppSettings {
                 defaults.set(data, forKey: Keys.presence)
             }
         }
-        loaded.imgbbAPIKey = Keychain.get(account: Self.imgbbAccount) ?? ""
+        loaded.imgbbAPIKey = usesSystemServices ? (Keychain.get(account: Self.imgbbAccount) ?? "") : ""
         self.presence = loaded
 
         let storedLanguage = defaults.string(forKey: Keys.language) ?? ""
@@ -117,17 +134,19 @@ final class AppSettings {
         } else {
             self.checkForUpdatesAutomatically = defaults.bool(forKey: Keys.autoUpdateCheck)
         }
-        self.launchAtLogin = loginItem.isEnabled
+        self.launchAtLogin = usesSystemServices && loginItem.isEnabled
     }
 
-    private func persistPresence() {
+    private func persistPresence(keyChanged: Bool) {
         // The ImgBB key lives in the Keychain, never in the preferences JSON.
         var storable = presence
         let key = storable.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.isEmpty {
-            Keychain.delete(account: Self.imgbbAccount)
-        } else {
-            Keychain.set(key, account: Self.imgbbAccount)
+        if usesSystemServices && keyChanged {
+            if key.isEmpty {
+                Keychain.delete(account: Self.imgbbAccount)
+            } else {
+                Keychain.set(key, account: Self.imgbbAccount)
+            }
         }
         storable.imgbbAPIKey = ""
         if let data = try? JSONEncoder().encode(storable) {
@@ -137,16 +156,18 @@ final class AppSettings {
 
     /// Registers or unregisters TunePresence as a login item.
     func setLaunchAtLogin(_ enabled: Bool) {
+        guard usesSystemServices else { launchAtLogin = enabled; return }
         launchAtLoginError = loginItem.setEnabled(enabled)
         launchAtLogin = loginItem.isEnabled
     }
 
     func refreshLaunchAtLoginStatus() {
+        guard usesSystemServices else { return }
         launchAtLogin = loginItem.isEnabled
     }
 
     /// How the login item is implemented ("SMAppService", "LaunchAgent" or "none").
-    var launchAtLoginMechanism: String { loginItem.mechanism }
+    var launchAtLoginMechanism: String { usesSystemServices ? loginItem.mechanism : "none" }
 
     var l10n: L10n { L10n(language: language) }
 }
