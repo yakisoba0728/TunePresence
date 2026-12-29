@@ -57,11 +57,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     init(model: AppModel) {
         self.model = model
-        let root = PopoverView(topInset: 24).environment(model)
+        let root = PopoverView(topInset: 24)
+            .environment(model)
+            .fixedSize(horizontal: true, vertical: true)
         let hosting = NSHostingView(rootView: root)
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(fitting.width, 364), height: max(fitting.height, 620))
+        // The empty, browser-only and full transport panels have different heights.
+        let size = NSSize(width: max(fitting.width, 364), height: max(fitting.height, 1))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],

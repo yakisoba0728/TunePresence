@@ -102,12 +102,12 @@ enum TranslationProviders {
 public struct L10n {
     public let language: AppLanguage
 
+    /// Resolve once for a view render instead of querying the OS for each label.
+    public let resolved: AppLanguage
+
     public init(language: AppLanguage) {
         self.language = language
-    }
-
-    public var resolved: AppLanguage {
-        language == .system ? Self.systemLanguage() : language
+        self.resolved = language == .system ? Self.systemLanguage() : language
     }
 
     /// Returns the localized string for `key`, falling back to English and then the key itself.
@@ -128,15 +128,16 @@ public struct L10n {
 
     /// Maps a BCP-47 identifier such as `zh-Hant-TW` or `pt-BR` to a supported language.
     public static func language(forIdentifier identifier: String) -> AppLanguage? {
-        let lower = identifier.lowercased()
-        if lower.hasPrefix("zh") {
-            if lower.contains("hant") || lower.contains("-tw") || lower.contains("-hk") || lower.contains("-mo") {
+        let tags = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" })
+        guard let base = tags.first else { return nil }
+        if base == "zh" {
+            if tags.contains("hans") { return .chineseSimplified }
+            if tags.contains("hant") || tags.contains("tw") || tags.contains("hk") || tags.contains("mo") {
                 return .chineseTraditional
             }
             return .chineseSimplified
         }
-        if lower.hasPrefix("pt") { return .portugueseBrazil }
-        let base = String(lower.split(separator: "-").first ?? "")
+        if base == "pt" { return .portugueseBrazil }
         return AppLanguage.allCases.first { $0 != .system && $0.rawValue.lowercased() == base }
     }
 }

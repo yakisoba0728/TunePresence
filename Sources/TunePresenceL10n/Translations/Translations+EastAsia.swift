@@ -7,7 +7,7 @@ import Foundation
 enum JapaneseStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Musicの再生をDiscordプロフィールに",
+        "app.tagline": "聴いている音楽をDiscordに",
         "header.connected": "接続済み",
         "header.connecting": "接続中…",
         "header.waiting": "Discordを待機中",
@@ -17,7 +17,18 @@ enum JapaneseStrings {
 
         // Popover
         "popover.notPlaying": "再生していません",
-        "popover.notPlayingHint": "Apple Musicで曲を再生すると、Discordプロフィールに表示されます。",
+        "popover.notPlayingHint": "有効なプレーヤーで音楽を再生してください。",
+        "sharing.enabled": "Discordで共有",
+        "sharing.private": "共有を一時停止中",
+        "sharing.ready": "再生待ち",
+        "popover.copyTrack": "曲名とアーティストをコピー",
+        "popover.copyLink": "曲のリンクをコピー",
+        "popover.more": "その他の操作",
+        "popover.chooseSources": "音楽ソースを選択",
+        "popover.openPlayer": "プレーヤーを開く",
+        "popover.progress": "再生位置",
+        "settings.preview": "プレビュー",
+        "settings.sources.guide": "拡張機能ガイド",
         "popover.openMusic": "Apple Musicを開く",
         "popover.listen": "Apple Musicで聴く",
         "popover.showing": "Discordに表示中",
@@ -187,7 +198,7 @@ enum JapaneseStrings {
 enum ChineseSimplifiedStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "在 Discord 个人资料中展示 Apple Music",
+        "app.tagline": "在 Discord 上分享音乐",
         "header.connected": "已连接",
         "header.connecting": "正在连接…",
         "header.waiting": "正在等待 Discord",
@@ -197,7 +208,18 @@ enum ChineseSimplifiedStrings {
 
         // Popover
         "popover.notPlaying": "未在播放",
-        "popover.notPlayingHint": "在 Apple Music 中播放歌曲后，它会显示在你的 Discord 个人资料中。",
+        "popover.notPlayingHint": "请用已启用的播放器播放音乐。",
+        "sharing.enabled": "分享到 Discord",
+        "sharing.private": "已暂停分享",
+        "sharing.ready": "等待播放",
+        "popover.copyTrack": "复制歌名和艺人",
+        "popover.copyLink": "复制歌曲链接",
+        "popover.more": "更多操作",
+        "popover.chooseSources": "选择音乐来源",
+        "popover.openPlayer": "打开播放器",
+        "popover.progress": "播放位置",
+        "settings.preview": "预览",
+        "settings.sources.guide": "扩展程序指南",
         "popover.openMusic": "打开 Apple Music",
         "popover.listen": "在 Apple Music 中聆听",
         "popover.showing": "正在 Discord 上显示",
@@ -367,7 +389,7 @@ enum ChineseSimplifiedStrings {
 enum ChineseTraditionalStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "在 Discord 個人檔案上展示 Apple Music",
+        "app.tagline": "在 Discord 上分享音樂",
         "header.connected": "已連線",
         "header.connecting": "連線中…",
         "header.waiting": "正在等待 Discord",
@@ -377,7 +399,18 @@ enum ChineseTraditionalStrings {
 
         // Popover
         "popover.notPlaying": "未在播放",
-        "popover.notPlayingHint": "在 Apple Music 中播放歌曲後，就會顯示在你的 Discord 個人檔案上。",
+        "popover.notPlayingHint": "請用已啟用的播放器播放音樂。",
+        "sharing.enabled": "分享到 Discord",
+        "sharing.private": "已暫停分享",
+        "sharing.ready": "等待播放",
+        "popover.copyTrack": "複製歌名和藝人",
+        "popover.copyLink": "複製歌曲連結",
+        "popover.more": "更多操作",
+        "popover.chooseSources": "選擇音樂來源",
+        "popover.openPlayer": "打開播放器",
+        "popover.progress": "播放位置",
+        "settings.preview": "預覽",
+        "settings.sources.guide": "擴充功能指南",
         "popover.openMusic": "開啟 Apple Music",
         "popover.listen": "在 Apple Music 中聆聽",
         "popover.showing": "正在 Discord 上顯示",
@@ -547,7 +580,7 @@ enum ChineseTraditionalStrings {
 enum VietnameseStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music trên hồ sơ Discord của bạn",
+        "app.tagline": "Âm nhạc của bạn trên Discord",
         "header.connected": "Đã kết nối",
         "header.connecting": "Đang kết nối…",
         "header.waiting": "Đang chờ Discord",
@@ -557,7 +590,18 @@ enum VietnameseStrings {
 
         // Popover
         "popover.notPlaying": "Không có gì đang phát",
-        "popover.notPlayingHint": "Hãy phát nội dung nào đó trong Apple Music và nó sẽ xuất hiện trên hồ sơ Discord của bạn.",
+        "popover.notPlayingHint": "Phát nhạc trong một ứng dụng đã bật.",
+        "sharing.enabled": "Chia sẻ lên Discord",
+        "sharing.private": "Đã tạm dừng chia sẻ",
+        "sharing.ready": "Đang chờ phát nhạc",
+        "popover.copyTrack": "Sao chép tên bài hát và nghệ sĩ",
+        "popover.copyLink": "Sao chép liên kết bài hát",
+        "popover.more": "Thao tác khác",
+        "popover.chooseSources": "Chọn nguồn nhạc",
+        "popover.openPlayer": "Mở trình phát",
+        "popover.progress": "Vị trí phát",
+        "settings.preview": "Xem trước",
+        "settings.sources.guide": "Hướng dẫn tiện ích",
         "popover.openMusic": "Mở Apple Music",
         "popover.listen": "Nghe trên Apple Music",
         "popover.showing": "Đang hiển thị trên Discord",
@@ -727,7 +771,7 @@ enum VietnameseStrings {
 enum ThaiStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music บนโปรไฟล์ Discord ของคุณ",
+        "app.tagline": "เพลงของคุณบน Discord",
         "header.connected": "เชื่อมต่อแล้ว",
         "header.connecting": "กำลังเชื่อมต่อ…",
         "header.waiting": "กำลังรอ Discord",
@@ -737,7 +781,18 @@ enum ThaiStrings {
 
         // Popover
         "popover.notPlaying": "ไม่ได้เล่นอยู่",
-        "popover.notPlayingHint": "เล่นเพลงใน Apple Music แล้วเพลงจะปรากฏบนโปรไฟล์ Discord ของคุณ",
+        "popover.notPlayingHint": "เล่นเพลงในแอปที่เปิดใช้งานไว้",
+        "sharing.enabled": "แชร์บน Discord",
+        "sharing.private": "หยุดแชร์ชั่วคราว",
+        "sharing.ready": "รอการเล่นเพลง",
+        "popover.copyTrack": "คัดลอกชื่อเพลงและศิลปิน",
+        "popover.copyLink": "คัดลอกลิงก์เพลง",
+        "popover.more": "การทำงานเพิ่มเติม",
+        "popover.chooseSources": "เลือกแหล่งเพลง",
+        "popover.openPlayer": "เปิดเครื่องเล่น",
+        "popover.progress": "ตำแหน่งการเล่น",
+        "settings.preview": "ตัวอย่าง",
+        "settings.sources.guide": "คู่มือส่วนขยาย",
         "popover.openMusic": "เปิด Apple Music",
         "popover.listen": "ฟังบน Apple Music",
         "popover.showing": "กำลังแสดงบน Discord",
@@ -907,7 +962,7 @@ enum ThaiStrings {
 enum IndonesianStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music di profil Discord Anda",
+        "app.tagline": "Musik Anda di Discord",
         "header.connected": "Terhubung",
         "header.connecting": "Menghubungkan…",
         "header.waiting": "Menunggu Discord",
@@ -917,7 +972,18 @@ enum IndonesianStrings {
 
         // Popover
         "popover.notPlaying": "Tidak sedang memutar",
-        "popover.notPlayingHint": "Putar lagu di Apple Music dan lagu tersebut akan muncul di profil Discord Anda.",
+        "popover.notPlayingHint": "Putar musik di aplikasi yang diaktifkan.",
+        "sharing.enabled": "Bagikan di Discord",
+        "sharing.private": "Berbagi dijeda",
+        "sharing.ready": "Menunggu pemutaran",
+        "popover.copyTrack": "Salin judul dan artis",
+        "popover.copyLink": "Salin tautan lagu",
+        "popover.more": "Tindakan lainnya",
+        "popover.chooseSources": "Pilih sumber musik",
+        "popover.openPlayer": "Buka pemutar",
+        "popover.progress": "Posisi pemutaran",
+        "settings.preview": "Pratinjau",
+        "settings.sources.guide": "Panduan ekstensi",
         "popover.openMusic": "Buka Apple Music",
         "popover.listen": "Dengarkan di Apple Music",
         "popover.showing": "Tampil di Discord",

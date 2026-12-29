@@ -6,7 +6,7 @@ import Foundation
 enum SpanishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music en tu perfil de Discord",
+        "app.tagline": "Tu música en Discord",
         "header.connected": "Conectado",
         "header.connecting": "Conectando…",
         "header.waiting": "Esperando a Discord",
@@ -16,7 +16,18 @@ enum SpanishStrings {
 
         // Popover
         "popover.notPlaying": "Sin reproducción",
-        "popover.notPlayingHint": "Reproduce algo en Apple Music y aparecerá en tu perfil de Discord.",
+        "popover.notPlayingHint": "Reproduce música en un reproductor activado.",
+        "sharing.enabled": "Compartir en Discord",
+        "sharing.private": "Uso compartido en pausa",
+        "sharing.ready": "Esperando música",
+        "popover.copyTrack": "Copiar canción y artista",
+        "popover.copyLink": "Copiar enlace de la canción",
+        "popover.more": "Más acciones",
+        "popover.chooseSources": "Elegir fuentes de música",
+        "popover.openPlayer": "Abrir reproductor",
+        "popover.progress": "Posición de reproducción",
+        "settings.preview": "Vista previa",
+        "settings.sources.guide": "Guía de la extensión",
         "popover.openMusic": "Abrir Apple Music",
         "popover.listen": "Escuchar en Apple Music",
         "popover.showing": "Visible en Discord",
@@ -186,7 +197,7 @@ enum SpanishStrings {
 enum FrenchStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music sur votre profil Discord",
+        "app.tagline": "Votre musique sur Discord",
         "header.connected": "Connecté",
         "header.connecting": "Connexion…",
         "header.waiting": "En attente de Discord",
@@ -196,7 +207,18 @@ enum FrenchStrings {
 
         // Popover
         "popover.notPlaying": "Aucune lecture en cours",
-        "popover.notPlayingHint": "Lancez un morceau dans Apple Music et il apparaîtra sur votre profil Discord.",
+        "popover.notPlayingHint": "Lancez la lecture dans un lecteur activé.",
+        "sharing.enabled": "Partager sur Discord",
+        "sharing.private": "Partage en pause",
+        "sharing.ready": "En attente de lecture",
+        "popover.copyTrack": "Copier le titre et l’artiste",
+        "popover.copyLink": "Copier le lien du morceau",
+        "popover.more": "Autres actions",
+        "popover.chooseSources": "Choisir les sources musicales",
+        "popover.openPlayer": "Ouvrir un lecteur",
+        "popover.progress": "Position de lecture",
+        "settings.preview": "Aperçu",
+        "settings.sources.guide": "Guide de l’extension",
         "popover.openMusic": "Ouvrir Apple Music",
         "popover.listen": "Écouter sur Apple Music",
         "popover.showing": "Affiché sur Discord",
@@ -366,7 +388,7 @@ enum FrenchStrings {
 enum GermanStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music in deinem Discord-Profil",
+        "app.tagline": "Deine Musik auf Discord",
         "header.connected": "Verbunden",
         "header.connecting": "Verbinden…",
         "header.waiting": "Warte auf Discord",
@@ -376,7 +398,18 @@ enum GermanStrings {
 
         // Popover
         "popover.notPlaying": "Keine Wiedergabe",
-        "popover.notPlayingHint": "Spiele etwas in Apple Music ab, und es erscheint in deinem Discord-Profil.",
+        "popover.notPlayingHint": "Starte die Wiedergabe in einer aktivierten App.",
+        "sharing.enabled": "Auf Discord teilen",
+        "sharing.private": "Teilen pausiert",
+        "sharing.ready": "Warten auf Wiedergabe",
+        "popover.copyTrack": "Titel und Künstler kopieren",
+        "popover.copyLink": "Titellink kopieren",
+        "popover.more": "Weitere Aktionen",
+        "popover.chooseSources": "Musikquellen auswählen",
+        "popover.openPlayer": "Player öffnen",
+        "popover.progress": "Wiedergabeposition",
+        "settings.preview": "Vorschau",
+        "settings.sources.guide": "Anleitung zur Erweiterung",
         "popover.openMusic": "Apple Music öffnen",
         "popover.listen": "In Apple Music anhören",
         "popover.showing": "Wird auf Discord angezeigt",
@@ -546,7 +579,7 @@ enum GermanStrings {
 enum PortugueseBrazilStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music no seu perfil do Discord",
+        "app.tagline": "Sua música no Discord",
         "header.connected": "Conectado",
         "header.connecting": "Conectando…",
         "header.waiting": "Aguardando o Discord",
@@ -556,7 +589,18 @@ enum PortugueseBrazilStrings {
 
         // Popover
         "popover.notPlaying": "Nada tocando",
-        "popover.notPlayingHint": "Reproduza algo no Apple Music e ele aparecerá no seu perfil do Discord.",
+        "popover.notPlayingHint": "Toque música em um reprodutor ativado.",
+        "sharing.enabled": "Compartilhar no Discord",
+        "sharing.private": "Compartilhamento pausado",
+        "sharing.ready": "Aguardando reprodução",
+        "popover.copyTrack": "Copiar música e artista",
+        "popover.copyLink": "Copiar link da música",
+        "popover.more": "Mais ações",
+        "popover.chooseSources": "Escolher fontes de música",
+        "popover.openPlayer": "Abrir reprodutor",
+        "popover.progress": "Posição da reprodução",
+        "settings.preview": "Prévia",
+        "settings.sources.guide": "Guia da extensão",
         "popover.openMusic": "Abrir o Apple Music",
         "popover.listen": "Ouvir no Apple Music",
         "popover.showing": "Exibindo no Discord",
@@ -726,7 +770,7 @@ enum PortugueseBrazilStrings {
 enum ItalianStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music sul tuo profilo Discord",
+        "app.tagline": "La tua musica su Discord",
         "header.connected": "Connesso",
         "header.connecting": "Connessione…",
         "header.waiting": "In attesa di Discord",
@@ -736,7 +780,18 @@ enum ItalianStrings {
 
         // Popover
         "popover.notPlaying": "Nessuna riproduzione",
-        "popover.notPlayingHint": "Riproduci qualcosa su Apple Music e apparirà sul tuo profilo Discord.",
+        "popover.notPlayingHint": "Avvia la riproduzione in un lettore abilitato.",
+        "sharing.enabled": "Condividi su Discord",
+        "sharing.private": "Condivisione in pausa",
+        "sharing.ready": "In attesa di riproduzione",
+        "popover.copyTrack": "Copia brano e artista",
+        "popover.copyLink": "Copia link del brano",
+        "popover.more": "Altre azioni",
+        "popover.chooseSources": "Scegli sorgenti musicali",
+        "popover.openPlayer": "Apri un lettore",
+        "popover.progress": "Posizione di riproduzione",
+        "settings.preview": "Anteprima",
+        "settings.sources.guide": "Guida all’estensione",
         "popover.openMusic": "Apri Apple Music",
         "popover.listen": "Ascolta su Apple Music",
         "popover.showing": "Visibile su Discord",
@@ -906,7 +961,7 @@ enum ItalianStrings {
 enum DutchStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music op je Discord-profiel",
+        "app.tagline": "Je muziek op Discord",
         "header.connected": "Verbonden",
         "header.connecting": "Verbinden…",
         "header.waiting": "Wachten op Discord",
@@ -916,7 +971,18 @@ enum DutchStrings {
 
         // Popover
         "popover.notPlaying": "Er wordt niets afgespeeld",
-        "popover.notPlayingHint": "Speel iets af in Apple Music en het verschijnt op je Discord-profiel.",
+        "popover.notPlayingHint": "Speel muziek af in een ingeschakelde speler.",
+        "sharing.enabled": "Delen op Discord",
+        "sharing.private": "Delen gepauzeerd",
+        "sharing.ready": "Wachten op muziek",
+        "popover.copyTrack": "Nummer en artiest kopiëren",
+        "popover.copyLink": "Link naar nummer kopiëren",
+        "popover.more": "Meer acties",
+        "popover.chooseSources": "Muziekbronnen kiezen",
+        "popover.openPlayer": "Speler openen",
+        "popover.progress": "Afspeelpositie",
+        "settings.preview": "Voorbeeld",
+        "settings.sources.guide": "Handleiding voor extensie",
         "popover.openMusic": "Apple Music openen",
         "popover.listen": "Luisteren op Apple Music",
         "popover.showing": "Zichtbaar op Discord",

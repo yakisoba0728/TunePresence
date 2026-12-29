@@ -4,7 +4,7 @@ import Foundation
 enum KoreanStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music를 Discord 프로필에",
+        "app.tagline": "듣고 있는 음악을 Discord에",
         "header.connected": "연결됨",
         "header.connecting": "연결 중…",
         "header.waiting": "Discord 대기 중",
@@ -14,7 +14,18 @@ enum KoreanStrings {
 
         // Popover
         "popover.notPlaying": "재생 중인 곡 없음",
-        "popover.notPlayingHint": "Apple Music에서 곡을 재생하면 Discord 프로필에 자동으로 표시됩니다.",
+        "popover.notPlayingHint": "켜 둔 음악 앱에서 곡을 재생하세요.",
+        "sharing.enabled": "Discord에 공유",
+        "sharing.private": "공유 일시 정지",
+        "sharing.ready": "재생 대기 중",
+        "popover.copyTrack": "곡 제목과 아티스트 복사",
+        "popover.copyLink": "곡 링크 복사",
+        "popover.more": "추가 작업",
+        "popover.chooseSources": "음악 소스 선택",
+        "popover.openPlayer": "음악 앱 열기",
+        "popover.progress": "재생 위치",
+        "settings.preview": "미리보기",
+        "settings.sources.guide": "확장 프로그램 설치 안내",
         "popover.openMusic": "Apple Music 열기",
         "popover.listen": "Apple Music에서 듣기",
         "popover.showing": "Discord에 표시 중",
