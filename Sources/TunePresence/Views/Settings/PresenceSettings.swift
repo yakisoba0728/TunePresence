@@ -114,7 +114,7 @@ private struct PresencePreview: View {
         HStack(spacing: 12) {
             Group {
                 if let artwork = model.artworkStore.image(for: item), activity != nil {
-                    Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
+                    Image(decorative: artwork, scale: 2).resizable().aspectRatio(contentMode: .fill)
                 } else {
                     Image(systemName: "music.note")
                         .font(.title2)

@@ -12,7 +12,8 @@ final class ArtworkStore {
     private let retryDelay: Duration
 
     struct Cover {
-        let image: NSImage
+        // Keep the decoded pixels independent of the current screen scale.
+        let image: CGImage
         let backdrop: NSImage?
         let palette: AccentPalette
     }
@@ -44,7 +45,7 @@ final class ArtworkStore {
         self.download = download
     }
 
-    func image(for snapshot: NowPlaying?) -> NSImage? {
+    func image(for snapshot: NowPlaying?) -> CGImage? {
         snapshot.flatMap { covers[$0.trackKey]?.image }
     }
 
@@ -131,11 +132,8 @@ final class ArtworkStore {
     }
 
     private func store(_ frame: CGImage, for key: String) {
-        let size = NSSize(width: CGFloat(frame.width) / 2, height: CGFloat(frame.height) / 2)
-        let image = NSImage(cgImage: frame, size: size)
-        image.cacheMode = .never
         let derived = Self.makeBackdrop(from: frame)
-        covers[key] = Cover(image: image, backdrop: derived?.backdrop, palette: derived?.palette ?? .fallback)
+        covers[key] = Cover(image: frame, backdrop: derived?.backdrop, palette: derived?.palette ?? .fallback)
         order.append(key)
         while order.count > Self.capacity { covers[order.removeFirst()] = nil }
     }

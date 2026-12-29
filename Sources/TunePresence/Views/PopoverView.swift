@@ -331,7 +331,7 @@ private struct PlayerPanel: View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         return ZStack {
             if let image = model.artworkStore.image(for: item) {
-                Image(nsImage: image)
+                Image(decorative: image, scale: 2)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {

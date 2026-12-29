@@ -147,7 +147,8 @@ final class AppModelTests: XCTestCase {
             store.load(for: sample, remoteURL: "https://example.com/fixture")
             await waitFor { store.image(for: sample) != nil }
             let image = try XCTUnwrap(store.image(for: sample))
-            XCTAssertEqual(image.representations.first?.pixelsWide, ArtworkStore.pixelLimit)
+            XCTAssertEqual(image.width, ArtworkStore.pixelLimit)
+            XCTAssertEqual(Double(image.height) / Double(image.width), 0.7, accuracy: 0.003)
             XCTAssertLessThanOrEqual(store.covers.count, ArtworkStore.capacity)
         }
         let attempts = await responses.attempts
