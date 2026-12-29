@@ -19,21 +19,23 @@ struct TunePresenceApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
-                .environment(model)
+            if model.settings.hasCompletedOnboarding {
+                SettingsView()
+                    .environment(model)
+            }
         }
     }
 }
 
-/// Menu bar icon. Filled while music is playing.
+/// Observe coarse playback state so progress samples never invalidate the status item.
 private struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let playing = model.controller.nowPlaying?.state == .playing
-        Image(systemName: "music.note")
-            .symbolVariant(playing ? .fill : .none)
-            .accessibilityLabel("TunePresence")
+        let sharing = model.settings.sharingEnabled
+        let symbol = sharing ? (model.controller.isPlaying ? "music.note" : "music.note.list") : "eye.slash"
+        Image(systemName: symbol)
+            .accessibilityLabel(sharing ? "TunePresence" : "TunePresence, " + model.l10n.t("sharing.private"))
     }
 }
 
@@ -53,19 +55,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onShowMainWindow = { [weak self] in self?.showMainWindow() }
         model.settings.onMenuBarModeChange = { [weak self] mode in self?.applyMenuBarMode(mode, initial: false) }
 
+        guard model.settings.hasCompletedOnboarding else {
+            presentWelcome(model)
+            return
+        }
+        beginPlayback(model)
+    }
+
+    @MainActor
+    private func beginPlayback(_ model: AppModel) {
         applyMenuBarMode(model.settings.menuBarMode, initial: true)
         model.start()
-        model.startUpdateChecks()
-
         #if DEBUG
-        if CommandLine.arguments.contains("--show-window") {
-            showMainWindow()
-        }
+        if CommandLine.arguments.contains("--show-window") { showMainWindow() }
         #endif
-
-        if !model.settings.hasCompletedOnboarding {
-            presentWelcome(model)
-        }
     }
 
     @MainActor
@@ -121,7 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Reopening the app (Dock icon click, Spotlight, Finder) shows the now-playing window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
-            showMainWindow()
+            if AppModel.shared.settings.hasCompletedOnboarding {
+                showMainWindow()
+            } else {
+                welcomeController?.present()
+            }
         }
         return false
     }
@@ -157,7 +164,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func presentWelcome(_ model: AppModel) {
-        let controller = WelcomeWindowController(model: model)
+        let controller = WelcomeWindowController(model: model) { [weak self] in
+            self?.beginPlayback(model)
+            self?.welcomeController = nil
+        }
         welcomeController = controller
         controller.present()
     }

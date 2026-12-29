@@ -48,7 +48,21 @@ final class SourcePreferencesBox: @unchecked Sendable {
 @Observable
 final class AppModel {
     /// Shared instance used by the SwiftUI app and the app delegate.
-    static let shared = AppModel()
+    static let shared: AppModel = {
+        // Helper commands and debug renders must not use real preferences, login items or network listeners.
+        let args = CommandLine.arguments
+        let helper = AutomationRequest.parse(Array(args.dropFirst())) != nil
+        #if DEBUG
+        let rendering = args.contains("--snapshot")
+        #else
+        let rendering = false
+        #endif
+        if helper || rendering {
+            let isolated = UserDefaults(suiteName: "dev.tunepresence.helper")!
+            return AppModel(settings: AppSettings(defaults: isolated))
+        }
+        return AppModel()
+    }()
 
     let settings: AppSettings
     let controller: PresenceController
@@ -65,7 +79,26 @@ final class AppModel {
     var diagnosticsCopiedAt: Date?
     var isCopyingDiagnostics = false
     /// True while the popover panel (or the standalone window) is on screen.
-    var isPanelVisible = false
+    private(set) var isPanelVisible = false
+    @ObservationIgnored private var visiblePanels: Set<UUID> = []
+    var requestedSettingsTab: SettingsTab?
+
+    func setPanelVisible(_ visible: Bool, id: UUID) {
+        if visible { visiblePanels.insert(id) } else { visiblePanels.remove(id) }
+        guard isPanelVisible != !visiblePanels.isEmpty else { return }
+        isPanelVisible = !visiblePanels.isEmpty
+        controller.setPanelVisible(isPanelVisible)
+        if isPanelVisible {
+            loadCurrentCover()
+        } else {
+            artworkStore.suspend()
+        }
+    }
+
+    private func loadCurrentCover() {
+        guard isPanelVisible else { return }
+        artworkStore.load(for: controller.nowPlaying, remoteURL: controller.artworkURL)
+    }
 
     // Update checking (GitHub Releases).
     var updateState: UpdateState = .idle
@@ -75,6 +108,7 @@ final class AppModel {
     /// Invoked by the app delegate to show the standalone "Now Playing" window.
     @ObservationIgnored var onShowMainWindow: (() -> Void)?
 
+    @ObservationIgnored private let animations = AnimatedArtworkResolver()
     @ObservationIgnored private let catalogForCache: any CatalogMatching
     @ObservationIgnored private let accessRequester: () async -> Bool
     @ObservationIgnored private let updateChecker = UpdateChecker()
@@ -98,7 +132,7 @@ final class AppModel {
         let resolvedCoordinator: SourceCoordinator? = music == nil
             ? SourceCoordinator(
                 preferencesProvider: { preferencesBox.get() },
-                startExtensionListener: settings.presence.extensionListenerEnabled
+                startExtensionListener: false
             )
             : nil
         let resolvedMusic: any MusicControlling = music ?? resolvedCoordinator!
@@ -107,6 +141,7 @@ final class AppModel {
             music: resolvedMusic,
             catalog: resolvedCatalog,
             uploader: uploader,
+            animatedArtworkResolver: animations,
             options: settings.presence,
             discordClient: discordClient,
             musicRunning: musicRunning,
@@ -117,7 +152,7 @@ final class AppModel {
         self.coordinator = resolvedCoordinator
         self.catalogForCache = resolvedCatalog
         self.controller = controller
-        self.artworkStore = ArtworkStore(music: resolvedMusic)
+        self.artworkStore = ArtworkStore(music: resolvedMusic, allowNetwork: settings.sharingEnabled)
         if let resolvedCoordinator {
             self.accessRequester = { await resolvedCoordinator.appleMusic.requestAutomationAccess() }
         } else if let bridge = resolvedMusic as? MusicBridge {
@@ -127,17 +162,30 @@ final class AppModel {
         }
         settings.onPresenceChange = { [weak self] options in
             preferencesBox.set(SourcePreferences(options: options))
-            self?.controller.options = options
+            guard let self, self.controller.isStarted else { return }
+            self.controller.options = options
         }
-        // Preload the UI artwork as soon as the controller has resolved it for a track.
+        settings.onSharingChange = { [weak self] enabled in
+            guard let self else { return }
+            self.artworkStore.allowNetwork = enabled
+            if self.controller.isStarted {
+                self.controller.sharingEnabled = enabled
+                self.loadCurrentCover()
+            }
+        }
         controller.onArtworkResolved = { [weak self] snapshot, remoteURL in
-            self?.artworkStore.load(for: snapshot, remoteURL: remoteURL)
+            guard let self, self.isPanelVisible else { return }
+            self.artworkStore.load(for: snapshot, remoteURL: remoteURL)
         }
     }
 
+    /// Do not poll, open the browser listener, publish or check for updates during setup.
     func start() {
+        guard settings.hasCompletedOnboarding, !controller.isStarted else { return }
+        controller.sharingEnabled = settings.sharingEnabled
+        if controller.options != settings.presence { controller.options = settings.presence }
         controller.start()
-        refreshAccessStatus()
+        startUpdateChecks()
     }
 
     var l10n: L10n { settings.l10n }
@@ -146,6 +194,7 @@ final class AppModel {
 
     /// Whether the menu bar status item should currently be inserted.
     var isMenuBarIconVisible: Bool {
+        guard settings.hasCompletedOnboarding else { return false }
         switch settings.menuBarMode {
         case .always:
             return true
@@ -166,26 +215,15 @@ final class AppModel {
 
     // MARK: Music access
 
-    func refreshAccessStatus() {
-        Task { [weak self] in
-            guard let self else { return }
-            if !self.controller.isMusicRunning {
-                self.musicAccessGranted = nil
-                return
-            }
-            if await self.music.fetchNowPlaying() != nil {
-                self.musicAccessGranted = true
-            }
-        }
-    }
-
+    // Only the explicit Music.app probe can confirm automation permission.
+    // A Spotify or web snapshot does not say anything about Apple Music.
     func requestMusicAccess() async {
         guard !isRequestingAccess else { return }
         isRequestingAccess = true
         let granted = await accessRequester()
         musicAccessGranted = granted
         isRequestingAccess = false
-        if granted { controller.reconnect() }
+        if granted, controller.isStarted { await controller.refresh() }
     }
 
     // MARK: Playback actions
@@ -236,9 +274,11 @@ final class AppModel {
         guard !isClearingCache else { return }
         isClearingCache = true
         cacheClearedAt = nil
+        await animations.clearCache()
         await catalogForCache.clearCache()
         artworkStore.clear()
         controller.invalidateArtworkCache()
+        loadCurrentCover()
         let stamp = Date()
         cacheClearedAt = stamp
         isClearingCache = false
@@ -285,11 +325,13 @@ final class AppModel {
 
     /// Asks GitHub for the latest release. Automatic checks reuse a recent result; `force` always asks.
     func checkForUpdates(force: Bool) async {
-        if case .checking = updateState { return }
+        guard settings.hasCompletedOnboarding, force || settings.checkForUpdatesAutomatically else { return }
+        guard updateInstallPhase != .installing, updateState != .checking else { return }
         if !force, let last = lastUpdateCheckAt, Date().timeIntervalSince(last) < Self.updateCheckInterval {
             return
         }
         updateState = .checking
+        updateInstallPhase = .idle
         lastUpdateCheckAt = Date()
         let result = await updateChecker.check(currentVersion: currentVersion)
         switch result {
@@ -334,7 +376,7 @@ final class AppModel {
 
     // MARK: Diagnostics
 
-    /// Copies a diagnostic report (state, options, recent log lines) to the pasteboard.
+    /// Copy state and settings without exporting titles, personal templates or system logs.
     func copyDiagnostics() async {
         guard !isCopyingDiagnostics else { return }
         isCopyingDiagnostics = true
@@ -348,13 +390,8 @@ final class AppModel {
         lines.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         lines.append("Connection: \(connectionDescription)")
         lines.append("Discord running: \(controller.isDiscordRunning) | Music running: \(controller.isMusicRunning) | Presence active: \(controller.isPresenceActive)")
-        if let np = controller.nowPlaying {
-            lines.append("Now playing: \(np.title) — \(np.artist) [\(np.state.rawValue), source: \(np.source.rawValue)/\(np.sourceName ?? "-")]")
-        } else {
-            lines.append("Now playing: -")
-        }
-        lines.append("Artwork URL: \(controller.artworkURL ?? "-")")
-        lines.append("AirPlay output: \(controller.airPlayOutput ?? "-")")
+        lines.append("Sharing: \(settings.sharingEnabled) | Player: \(controller.nowPlaying?.source.rawValue ?? "-") | State: \(controller.nowPlaying?.state.rawValue ?? "-")")
+        lines.append("Artwork resolved: \(controller.artworkURL != nil) | AirPlay active: \(controller.airPlayOutput != nil)")
         lines.append("Last error: \(controller.lastError ?? "-")")
         lines.append("Last synced: \(controller.lastSyncedAt.map { ISO8601DateFormatter().string(from: $0) } ?? "-")")
         if let coordinator {
@@ -366,13 +403,14 @@ final class AppModel {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var redactedOptions = settings.presence
-        if !redactedOptions.imgbbAPIKey.isEmpty { redactedOptions.imgbbAPIKey = "<redacted>" }
+        redactedOptions.imgbbAPIKey = ""
+        redactedOptions.largeImageOverride = ""
+        redactedOptions.smallImageURL = ""
+        redactedOptions.detailsTemplate = ""
+        redactedOptions.stateTemplate = ""
         if let data = try? encoder.encode(redactedOptions), let json = String(data: data, encoding: .utf8) {
             lines.append("Options: \(json)")
         }
-        lines.append("--- log (last 10 minutes) ---")
-        let logText = await Self.recentLogs()
-        lines.append(logText.isEmpty ? "(no log entries)" : logText)
 
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
@@ -388,32 +426,10 @@ final class AppModel {
         switch controller.connection {
         case .disconnected: return "disconnected"
         case .connecting: return "connecting"
-        case .connected(let user): return "connected as \(user?.displayName ?? "unknown")"
+        case .connected: return "connected"
         case .waitingForDiscord: return "waiting for Discord"
         case .failed(let message): return "failed: \(message)"
         }
     }
 
-    private static func recentLogs() async -> String {
-        await Task.detached(priority: .utility) { () -> String in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
-            process.arguments = [
-                "show", "--last", "10m", "--info", "--style", "compact",
-                "--predicate", "subsystem == \"dev.tunepresence.app\"",
-            ]
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            do {
-                try process.run()
-            } catch {
-                return ""
-            }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            let text = String(decoding: data, as: UTF8.self)
-            return text.split(separator: "\n").suffix(150).joined(separator: "\n")
-        }.value
-    }
 }
