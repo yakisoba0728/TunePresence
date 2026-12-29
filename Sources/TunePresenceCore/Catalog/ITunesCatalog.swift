@@ -24,6 +24,8 @@ public actor ITunesCatalog {
     static let retryBackoffNanoseconds: UInt64 = 200_000_000
     static let maxLinkLength = 256
     static let maxImageLength = 512
+    /// Keep serialization and memory use bounded even on long-running machines.
+    static let maxCacheEntries = 512
     static let cacheFileName = "catalog-cache.json"
 
     // MARK: State
@@ -62,7 +64,8 @@ public actor ITunesCatalog {
         if Task.isCancelled { return nil }
         loadCacheIfNeeded()
 
-        let key = Self.cacheKey(for: nowPlaying)
+        let storefronts = self.storefronts
+        let key = "\(storefronts.joined(separator: ","))|\(Self.cacheKey(for: nowPlaying))"
         if let entry = cache[key] {
             if entry.expiresAt > Date() {
                 return entry.artwork
@@ -70,8 +73,7 @@ public actor ITunesCatalog {
             cache.removeValue(forKey: key)
         }
 
-        let storefronts = self.storefronts
-        let lookupKey = "\(storefronts.joined(separator: ","))|\(key)"
+        let lookupKey = key
         if let existing = inFlight[lookupKey] {
             // Someone already asked for this track with the same storefronts; share the result.
             existing.waiters += 1
@@ -133,8 +135,7 @@ public actor ITunesCatalog {
         try? FileManager.default.removeItem(at: cacheFileURL)
     }
 
-    /// Replaces the storefront priority list. Existing cache entries are kept; the new storefronts
-    /// apply to lookups that start from now on.
+    /// Each storefront list has its own hits and misses, including after a restart.
     public func updateStorefronts(_ storefronts: [String]) {
         self.storefronts = Self.effectiveStorefronts(storefronts)
     }
@@ -246,14 +247,19 @@ public actor ITunesCatalog {
               let decoded = try? JSONDecoder().decode([String: CacheEntry].self, from: data) else {
             return
         }
-        let now = Date()
-        cache = decoded.filter { $0.value.expiresAt > now }
+        cache = Self.pruned(decoded)
+    }
+
+    static func pruned(_ entries: [String: CacheEntry], now: Date = Date()) -> [String: CacheEntry] {
+        let valid = entries.filter { $0.value.expiresAt > now }
+        guard valid.count > maxCacheEntries else { return valid }
+        // Hits outlast misses. Reclaim a batch so the next additions need no sort.
+        let keep = valid.sorted { $0.value.expiresAt > $1.value.expiresAt }.prefix(maxCacheEntries * 7 / 8)
+        return Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
     }
 
     private func saveCache() {
-        let now = Date()
-        let snapshot = cache.filter { $0.value.expiresAt > now }
-        cache = snapshot
+        cache = Self.pruned(cache)
         do {
             let directory = cacheFileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(
@@ -263,7 +269,7 @@ public actor ITunesCatalog {
             )
             // The cache contains listening history: keep it private to the current user.
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            let data = try JSONEncoder().encode(snapshot)
+            let data = try JSONEncoder().encode(cache)
             try data.write(to: cacheFileURL, options: .atomic)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheFileURL.path)
         } catch {

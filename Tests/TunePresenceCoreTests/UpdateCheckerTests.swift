@@ -28,6 +28,10 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertTrue(UpdateChecker.isNewer("1.5.1", than: "1.5.0-beta.1"))
         // A dev build ("dev" → 0) never beats a real release, and any release beats it.
         XCTAssertTrue(UpdateChecker.isNewer("1.5.0", than: "dev"))
+        XCTAssertTrue(UpdateChecker.isNewer("1.5.0-beta.10", than: "1.5.0-beta.2"))
+        XCTAssertFalse(UpdateChecker.isNewer("1.5.0-beta.2", than: "1.5.0-beta.10"))
+        XCTAssertTrue(UpdateChecker.isNewer("1.5.0-beta.1", than: "1.5.0-beta"))
+        XCTAssertTrue(UpdateChecker.isNewer("1.5.0-beta", than: "1.5.0-9"))
     }
 
     // MARK: Parsing
@@ -73,6 +77,30 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(UpdateChecker.parseRelease(from: releaseJSON(htmlURL: "https://evil.example.com/release")))
         XCTAssertNil(UpdateChecker.parseRelease(from: releaseJSON(tag: "")))
         XCTAssertNil(UpdateChecker.parseRelease(from: Data("not json".utf8)))
+    }
+
+    func testReleaseRequiresValidStableVersion() throws {
+        for malformed in ["vv2", "1.2x", "1.2.", "1..2", "1.0-beta.1", "1.0+", "1.0.123456789012345678901"] {
+            XCTAssertNil(UpdateChecker.parseRelease(from: releaseJSON(tag: malformed)), malformed)
+        }
+        let otherVersion = try XCTUnwrap(UpdateChecker.parseRelease(from: releaseJSON(tag: "v1.6.0")))
+        XCTAssertNil(otherVersion.downloadURL, "A zip from a different release must not be offered for install")
+    }
+
+    func testPicksAppArchiveWhenExtensionAndDebugZipsAreAlsoPublished() throws {
+        let data = Data("""
+        {
+          "tag_name": "v1.6.0",
+          "html_url": "https://github.com/yakisoba0728/TunePresence/releases/tag/v1.6.0",
+          "assets": [
+            {"name": "extension.zip", "browser_download_url": "https://github.com/demo/extension.zip"},
+            {"name": "TunePresence-1.6.0.dSYM.zip", "browser_download_url": "https://github.com/demo/TunePresence-1.6.0.dSYM.zip"},
+            {"name": "TunePresence.zip", "browser_download_url": "https://github.com/demo/TunePresence.zip"},
+            {"name": "TunePresence-1.6.0.zip", "browser_download_url": "https://github.com/demo/TunePresence-1.6.0.zip"}
+          ]
+        }
+        """.utf8)
+        XCTAssertEqual(UpdateChecker.parseRelease(from: data)?.downloadURL?.lastPathComponent, "TunePresence-1.6.0.zip")
     }
 
     func testDownloadURLMustBeOnGitHub() throws {
@@ -142,6 +170,8 @@ final class UpdateCheckerTests: XCTestCase {
     // MARK: Live GitHub API (network)
 
     func testLiveGitHubReleaseCheck() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_NETWORK_TESTS"] == "1",
+                          "Live update checks are opt-in")
         let checker = UpdateChecker()
         let old = await checker.check(currentVersion: "0.0.1")
         guard case .available(let release) = old else {

@@ -66,7 +66,7 @@ public actor UpdateChecker {
         guard let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest") else {
             return .failed("Invalid repository.")
         }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "GET"
         request.timeoutInterval = 8
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -141,15 +141,25 @@ public actor UpdateChecker {
         if payload.draft == true || payload.prerelease == true { return nil }
         guard let tag = payload.tagName?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty,
               let releaseString = payload.htmlURL, let releaseURL = validGitHubURL(releaseString) else { return nil }
+        // Keep "v1.5" and numeric build tags valid, but never advertise drafts accidentally
+        // marked as stable (such as v1.6.0-beta.1) or partially parse malformed numbers as zero.
         let version = normalizedVersion(tag)
-        guard !version.isEmpty, version.first?.isNumber == true else { return nil }
+        guard tag.range(of: #"^[vV]?[0-9]+(\.[0-9]+)*(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"#,
+                        options: .regularExpression) != nil,
+              version.split(separator: "+")[0].split(separator: ".").allSatisfy({ Int($0) != nil })
+        else { return nil }
 
-        // Prefer the release zip asset; ignore anything hosted outside GitHub's own domains.
-        let zipAsset = payload.assets?.first { asset in
-            guard let name = asset.name?.lowercased() else { return false }
-            return name.hasSuffix(".zip") && !name.contains("source")
-        }
-        let downloadURL = zipAsset?.browserDownloadURL.flatMap { validGitHubURL($0) }
+        // GitHub may also carry browser extensions, debug symbols or source archives. A release
+        // with no matching app zip is still useful: users can open the release page manually.
+        let names = ["tunepresence-\(version.lowercased()).zip", "tunepresence.zip"]
+        let downloadURL = names.lazy.compactMap { name in
+            (payload.assets ?? []).lazy.compactMap { asset -> URL? in
+                guard asset.name?.lowercased() == name,
+                      let raw = asset.browserDownloadURL,
+                      let url = validGitHubURL(raw), url.lastPathComponent.lowercased() == name else { return nil }
+                return url
+            }.first
+        }.first
 
         let publishedAt: Date?
         if let raw = payload.publishedAt {
@@ -198,10 +208,19 @@ public actor UpdateChecker {
             if a != b { return a > b }
         }
         // Same numeric core: a release is newer than a pre-release of the same version.
-        if lhs.prerelease == rhs.prerelease { return false }
-        if lhs.prerelease == nil { return true }
-        if rhs.prerelease == nil { return false }
-        return lhs.prerelease! > rhs.prerelease!
+        guard let a = lhs.prerelease else { return rhs.prerelease != nil }
+        guard let b = rhs.prerelease else { return false }
+        let left = a.split(separator: ".")
+        let right = b.split(separator: ".")
+        for (x, y) in zip(left, right) where x != y {
+            switch (Int(x), Int(y)) {
+            case let (i?, j?): if i != j { return i > j }
+            case (nil, _?): return true
+            case (_?, nil): return false
+            case (nil, nil): return x > y
+            }
+        }
+        return left.count > right.count
     }
 
     private static func parse(_ raw: String) -> (numbers: [Int], prerelease: String?) {

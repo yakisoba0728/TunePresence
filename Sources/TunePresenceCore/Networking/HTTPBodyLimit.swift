@@ -23,10 +23,20 @@ public enum HTTPBodyLimit {
         session: URLSession,
         maxBytes: Int
     ) async throws -> (Data, HTTPURLResponse) {
-        let collector = BoundedCollector(maxBytes: maxBytes)
-        // A dedicated session keeps our delegate private to this one request. It copies the
-        // caller's configuration so injected URLProtocol stubs and timeouts keep working.
-        let configuration = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        try await data(for: request, configuration: session.configuration, maxBytes: maxBytes)
+    }
+
+    /// A private delegate enforces the transfer limit and optional per-request redirect policy.
+    /// URLSession copies the configuration, including any injected URLProtocol stubs.
+    static func data(
+        for request: URLRequest,
+        configuration: URLSessionConfiguration,
+        maxBytes: Int,
+        allowRedirect: (@Sendable (URL?) -> Bool)? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        guard maxBytes >= 0 else { throw HTTPBodyLimitError.tooLarge }
+        let collector = BoundedCollector(maxBytes: maxBytes, allowRedirect: allowRedirect)
         let boundedSession = URLSession(configuration: configuration, delegate: collector, delegateQueue: nil)
         defer { boundedSession.finishTasksAndInvalidate() }
         return try await withTaskCancellationHandler {
@@ -46,26 +56,45 @@ private final class BoundedCollector: NSObject, URLSessionDataDelegate, @uncheck
     private var task: URLSessionDataTask?
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     private var finished = false
+    private var cancelled = false
 
-    init(maxBytes: Int) {
+    private let allowRedirect: (@Sendable (URL?) -> Bool)?
+
+    init(maxBytes: Int, allowRedirect: (@Sendable (URL?) -> Bool)?) {
         self.maxBytes = maxBytes
+        self.allowRedirect = allowRedirect
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(allowRedirect?(request.url) == false ? nil : request)
     }
 
     func run(request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
-            lock.lock()
-            self.continuation = continuation
-            lock.unlock()
             let task = session.dataTask(with: request)
             lock.lock()
+            self.continuation = continuation
             self.task = task
+            let shouldCancel = cancelled
             lock.unlock()
-            task.resume()
+            if shouldCancel {
+                task.cancel()
+                finish(.failure(CancellationError()))
+            } else {
+                task.resume()
+            }
         }
     }
 
     func cancel() {
         lock.lock()
+        cancelled = true
         let task = self.task
         lock.unlock()
         task?.cancel()
@@ -136,6 +165,7 @@ private final class BoundedCollector: NSObject, URLSessionDataDelegate, @uncheck
         finished = true
         let continuation = self.continuation
         self.continuation = nil
+        task = nil
         lock.unlock()
         continuation?.resume(with: result)
     }

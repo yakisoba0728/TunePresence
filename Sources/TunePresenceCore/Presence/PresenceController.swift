@@ -3,14 +3,13 @@ import Foundation
 import Observation
 import os
 
-/// Orchestrates everything: watches Apple Music, resolves artwork, and keeps the
-/// Discord Rich Presence in sync. Owns all user-visible state for the UI.
+/// Follows the selected player and keeps the local presentation and Discord in sync.
 @MainActor
 @Observable
 public final class PresenceController {
     // MARK: Observable state
 
-    /// Current Apple Music snapshot (nil when Music is closed or nothing is loaded).
+    /// Current playback snapshot for any supported source.
     public private(set) var nowPlaying: NowPlaying?
     /// Current Discord IPC connection state.
     public private(set) var connection: DiscordConnectionState = .disconnected
@@ -37,74 +36,72 @@ public final class PresenceController {
     /// Whether the active source supports transport commands and seeking.
     public private(set) var canControlPlayback: Bool = true
 
-    /// User options. Changes take effect immediately.
+    /// Update the menu bar without making it observe every song or seek.
+    public private(set) var isPlaying = false
+
+    /// Private listening keeps transport controls and the local clock alive.
+    public var sharingEnabled = true {
+        didSet {
+            guard sharingEnabled != oldValue else { return }
+            invalidatePendingWork()
+            artwork.clear()
+            clearArtworkPresentation()
+            if !sharingEnabled { disconnect(clear: true) }
+            scheduleRefresh(delay: .zero)
+        }
+    }
+
     public var options: PresenceOptions {
         didSet { optionsDidChange(from: oldValue) }
     }
 
-    /// Called whenever artwork resolution finishes for a track (with the remote artwork URL, if any).
-    /// The app uses this to preload album art for the popover before it is opened.
+    /// Fired once per track or artwork change, never on an ordinary progress sample.
     @ObservationIgnored public var onArtworkResolved: ((NowPlaying, String?) -> Void)?
 
-    // MARK: Logging
-
     private let logger = Logger(subsystem: "dev.tunepresence.app", category: "presence")
-
-    // MARK: Dependencies
-
-    private let music: MusicControlling
+    private let music: any MusicControlling
     private let catalog: any CatalogMatching
-    private let uploader: ArtworkUploading
-    private let imgbbUploader: ArtworkUploading?
-    private let animatedArtworkResolver: AnimatedArtworkResolver
+    private let artwork: PresenceArtwork
     private let socketDirectory: URL?
-    private let musicRunningProvider: @MainActor () -> Bool
-    private let discordRunningProvider: @MainActor () -> Bool
-    private var discord: any DiscordIPCServicing
+    private let musicRunningProvider: (@MainActor () -> Bool)?
+    private let discordRunningProvider: (@MainActor () -> Bool)?
+    @ObservationIgnored private var discord: any DiscordIPCServicing
+    private var coordinator: SourceCoordinator? { music as? SourceCoordinator }
 
-    // MARK: Internal state
-
-    private var started = false
-    private var pollTask: Task<Void, Never>?
-    private var debounceTask: Task<Void, Never>?
-    private var observers: [NSObjectProtocol] = []
-    private var isRefreshing = false
-    private var needsAnotherPass = false
-    private var lastConnectAttempt: Date = .distantPast
-    private var connectionGeneration = 0
-    private var sent: SentState?
-    private var tickCount = 0
-
-    private struct ArtworkOutcome: Sendable {
-        var artwork: ResolvedArtwork
-        var expiresAt: Date?
-    }
-    private enum ArtworkResolution {
-        case resolved(ResolvedArtwork, expiresAt: Date?)
-        case unavailable(until: Date)
-    }
-    private var artworkCache: [String: ArtworkResolution] = [:]
-    private var artworkTasks: [String: Task<ArtworkOutcome?, Never>] = [:]
-    /// Bumped whenever the artwork cache is invalidated so late results from old tasks are discarded.
-    private var artworkEpoch = 0
-    /// How long a failed artwork lookup is remembered before it is retried.
-    static let negativeArtworkTTL: TimeInterval = 180
+    // Only public state is observable. Scheduling, cache and connection bookkeeping should
+    // never trigger a SwiftUI update.
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var disconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingWrite: Task<Void, Error>?
+    @ObservationIgnored private var storefrontTask: Task<Void, Never>?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var acceptsEvents = false
+    @ObservationIgnored private var panelVisible = false
+    @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var needsAnotherPass = false
+    @ObservationIgnored private var connectionSerial: UInt64 = 0
+    @ObservationIgnored private var revision: UInt64 = 0
+    @ObservationIgnored private var lastProcessCheck = Date.distantPast
+    @ObservationIgnored private var lastAirPlayCheck = Date.distantPast
+    @ObservationIgnored private var lastConnectAttempt = Date.distantPast
+    @ObservationIgnored private var presentedTrack: String?
+    @ObservationIgnored private var presentedCover: String?
+    @ObservationIgnored private var sent: SentState?
+    @ObservationIgnored private var presentationRevision: UInt64 = 0
 
     private struct SentState {
-        var fingerprint: String
-        var trackKey: String
-        var state: PlaybackState
-        var positionAtSend: TimeInterval
+        var payload: DiscordActivity
+        var sample: NowPlaying
+        var artwork: ResolvedArtwork?
+        var device: String?
+        var presentationRevision: UInt64
+        var hasProgress: Bool
         var sentAt: Date
-        var generation: Int
     }
 
-    /// Minimum interval between reconnect attempts when Discord is not reachable.
-    private let reconnectCooldown: TimeInterval = 4.0
-    /// How often the same activity is re-sent while a track keeps playing.
-    private let heartbeatInterval: TimeInterval = 10.0
-    /// How long a single sync pass waits for artwork before publishing without it.
-    private let artworkWaitSeconds: Double = 1.1
+    private let reconnectCooldown: TimeInterval = 4
+    private let heartbeatInterval: TimeInterval = 10
 
     // MARK: Init
 
@@ -125,347 +122,451 @@ public final class PresenceController {
         self.socketDirectory = socketDirectory
         let resolvedCatalog = catalog ?? ITunesCatalog(storefronts: options.catalogRegion.storefronts)
         self.catalog = resolvedCatalog
-        self.uploader = uploader
-        self.imgbbUploader = imgbbUploader
-        self.animatedArtworkResolver = animatedArtworkResolver
+        self.artwork = PresenceArtwork(
+            catalog: resolvedCatalog, music: music, uploader: uploader, imgbbUploader: imgbbUploader,
+            animated: animatedArtworkResolver
+        )
         self.discord = discordClient ?? DiscordIPCClient(clientID: options.discordClientID, socketDirectory: socketDirectory)
-        self.musicRunningProvider = musicRunning ?? {
-            !NSRunningApplication.runningApplications(withBundleIdentifier: MusicApp.bundleIdentifier).isEmpty
-        }
-        self.discordRunningProvider = discordRunning ?? { DiscordProcess.isRunning() }
+        self.musicRunningProvider = musicRunning
+        self.discordRunningProvider = discordRunning
     }
 
     // MARK: Lifecycle
 
-    /// Starts polling Apple Music and observing system notifications. Safe to call multiple times.
     public func start() {
-        guard !started else { return }
-        started = true
+        guard !isStarted else { return }
         isStarted = true
-
-        let distributed = DistributedNotificationCenter.default()
-        observers.append(distributed.addObserver(
-            forName: MusicNotification.playerInfo,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.scheduleRefresh() }
-        })
-
-        let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard DiscordProcess.isDiscordApplication(app) || app?.bundleIdentifier == MusicApp.bundleIdentifier else { return }
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if let app, DiscordProcess.isDiscordApplication(app), note.name == NSWorkspace.didTerminateApplicationNotification {
-                        await self.handleDiscordTerminated()
-                    } else {
-                        self.scheduleRefresh(delay: .milliseconds(350))
-                    }
-                }
-            })
-        }
-
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { break }
-                let base = min(max(self.options.pollInterval, 0.5), 10.0)
-                // Adaptive polling: full rate while music is playing, slower when idle to save CPU and battery.
-                let interval = self.nowPlaying?.state == .playing ? base : max(base, 2.0)
-                await self.tick()
-                try? await Task.sleep(for: .seconds(interval))
+        acceptsEvents = true
+        lastProcessCheck = .distantPast
+        lastAirPlayCheck = .distantPast
+        coordinator?.invalidateDesktop()
+        coordinator?.extensionBridge.setPlaybackHandler { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isStarted, self.options.extensionListenerEnabled else { return }
+                self.scheduleRefresh(delay: .milliseconds(60))
             }
         }
+        // Fully injected clients (unit tests and previews) must not watch the real workspace.
+        if musicRunningProvider == nil || discordRunningProvider == nil { observePlayers() }
+        scheduleRefresh(delay: .zero)
     }
 
-    /// Stops polling, clears the presence, and disconnects from Discord.
     public func stop() {
-        started = false
+        acceptsEvents = false
         isStarted = false
+        isPlaying = false
+        nowPlaying = nil
+        canControlPlayback = false
+        clearAirPlay()
         pollTask?.cancel()
         pollTask = nil
         debounceTask?.cancel()
         debounceTask = nil
-        for observer in observers {
-            DistributedNotificationCenter.default().removeObserver(observer)
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        coordinator?.extensionBridge.setPlaybackHandler(nil)
+        coordinator?.updateExtensionListener(false)
+        if !observers.isEmpty {
+            for observer in observers {
+                DistributedNotificationCenter.default().removeObserver(observer)
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            }
+            observers.removeAll()
         }
-        observers.removeAll()
-        resetArtworkCache()
-        let client = discord
-        let hadPresence = sent != nil
-        sent = nil
-        Task { @MainActor [weak self] in
-            if hadPresence { try? await client.setActivity(nil) }
-            await client.disconnect()
-            // If the controller was restarted while we were tearing down, keep the new state.
-            guard let self, !self.isStarted else { return }
-            self.connection = .disconnected
-            self.isPresenceActive = false
+        invalidatePendingWork()
+        artwork.clear()
+        clearArtworkPresentation()
+        disconnect(clear: true)
+    }
+
+    /// The foreground player follows the configured cadence. Hidden controls use slower
+    /// fallback polls and wake from media notifications, user commands and browser events.
+    public func setPanelVisible(_ visible: Bool) {
+        guard panelVisible != visible else { return }
+        panelVisible = visible
+        if visible {
+            coordinator?.invalidateDesktop()
+            scheduleRefresh(delay: .milliseconds(80))
         }
     }
 
-    /// Tears down any existing connection and forces a fresh sync (used by "Reconnect" in settings).
     public func reconnect() {
-        debounceTask?.cancel()
-        debounceTask = Task { [weak self] in
-            guard let self else { return }
-            await self.discord.disconnect()
-            self.connection = .disconnected
-            self.sent = nil
-            self.isPresenceActive = false
-            self.lastConnectAttempt = .distantPast
-            self.lastError = nil
-            self.connectionGeneration += 1
-            await self.refresh()
-        }
+        invalidatePendingWork()
+        coordinator?.invalidateDesktop()
+        lastProcessCheck = .distantPast
+        disconnect(clear: true)
+        scheduleRefresh(delay: .zero)
     }
 
-    /// Forwards a transport command to Apple Music.
     public func sendPlaybackCommand(_ command: PlaybackCommand) async {
         await music.send(command)
         scheduleRefresh(delay: .milliseconds(250))
     }
 
-    /// Switches the AirPlay output to `name` (or back to the Mac when `nil`).
     public func selectAirPlayDevice(named name: String?) async {
+        guard options.sourceAppleMusic, nowPlaying?.source == .appleMusic else { return }
         _ = await music.selectAirPlayDevice(named: name)
+        lastAirPlayCheck = .distantPast
         scheduleRefresh(delay: .milliseconds(500))
     }
 
-    /// Moves playback to `time` seconds into the current track.
     public func seek(to time: TimeInterval) async {
         await music.seek(to: time)
         scheduleRefresh(delay: .milliseconds(200))
     }
 
-    // MARK: Options
+    // MARK: Notifications and scheduling
+
+    private func observePlayers() {
+        let distributed = DistributedNotificationCenter.default()
+        for name in [MusicNotification.playerInfo, MusicNotification.spotifyPlayerInfo] {
+            observers.append(distributed.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isStarted else { return }
+                    let apple = name == MusicNotification.playerInfo
+                    guard apple ? self.options.sourceAppleMusic : self.options.sourceSpotify else { return }
+                    self.coordinator?.invalidateDesktop(apple ? .appleMusic : .spotify)
+                    self.scheduleRefresh()
+                }
+            })
+        }
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                let isDiscord = DiscordProcess.isDiscordApplication(app)
+                guard isDiscord || app.bundleIdentifier == MusicApp.bundleIdentifier
+                        || app.bundleIdentifier == SpotifyBridge.bundleIdentifier else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isStarted else { return }
+                    self.lastProcessCheck = .distantPast
+                    self.coordinator?.invalidateDesktop()
+                    if isDiscord, name == NSWorkspace.didTerminateApplicationNotification {
+                        self.invalidatePendingWork()
+                        self.disconnect(clear: false)
+                    }
+                    self.scheduleRefresh(delay: .milliseconds(350))
+                }
+            })
+        }
+        observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isStarted else { return }
+                self.lastProcessCheck = .distantPast
+                self.lastAirPlayCheck = .distantPast
+                self.coordinator?.invalidateDesktop()
+                self.scheduleRefresh()
+            }
+        })
+    }
 
     private func optionsDidChange(from old: PresenceOptions) {
-        if old.discordClientID != options.discordClientID {
-            let clientID = options.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines)
-            let previous = discord
-            discord = DiscordIPCClient(clientID: clientID, socketDirectory: socketDirectory)
-            connection = .disconnected
-            sent = nil
-            isPresenceActive = false
-            lastConnectAttempt = .distantPast
-            connectionGeneration += 1
-            Task { @MainActor in await previous.disconnect() }
-        }
-        if old.catalogRegion != options.catalogRegion {
-            let storefronts = options.catalogRegion.storefronts
-            Task { await catalog.updateStorefronts(storefronts) }
-        }
-        if old.useCatalogArtwork != options.useCatalogArtwork
+        guard old != options else { return }
+        presentationRevision &+= 1
+        let sourceChanged = SourcePreferences(options: old) != SourcePreferences(options: options)
+        let artworkChanged = old.catalogRegion != options.catalogRegion
+            || old.useCatalogArtwork != options.useCatalogArtwork
             || old.uploadLocalArtwork != options.uploadLocalArtwork
             || old.artworkHost != options.artworkHost
             || old.imgbbAPIKey != options.imgbbAPIKey
-            || old.animatedArtwork != options.animatedArtwork {
-            resetArtworkCache()
+            || old.animatedArtwork != options.animatedArtwork
+        if old.discordClientID != options.discordClientID {
+            invalidatePendingWork()
+            disconnect(clear: true)
+            let id = options.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+            discord = DiscordIPCClient(clientID: id, socketDirectory: socketDirectory)
         }
-        // Presentation changes: re-evaluate immediately so the presence reflects them right away.
-        if old.activityKind != options.activityKind
-            || old.statusDisplay != options.statusDisplay
-            || old.secondLine != options.secondLine
-            || old.showWhenPaused != options.showWhenPaused
-            || old.showProgress != options.showProgress
-            || old.buttons != options.buttons
-            || old.mentionAirPlayDevice != options.mentionAirPlayDevice
-            || old.largeImageOverride != options.largeImageOverride
-            || old.smallImageURL != options.smallImageURL
-            || old.useCustomTemplate != options.useCustomTemplate
-            || old.detailsTemplate != options.detailsTemplate
-            || old.stateTemplate != options.stateTemplate
-            || old.sourceAppleMusic != options.sourceAppleMusic
-            || old.sourceSpotify != options.sourceSpotify
-            || old.sourceTidal != options.sourceTidal
-            || old.sourceYouTubeMusic != options.sourceYouTubeMusic
-            || old.sourceOtherApps != options.sourceOtherApps
-            || old.extensionListenerEnabled != options.extensionListenerEnabled
-            || old.discordClientID != options.discordClientID {
-            scheduleRefresh(delay: .milliseconds(50))
+        if sourceChanged {
+            invalidatePendingWork()
+            coordinator?.invalidateDesktop()
+            if acceptsEvents { coordinator?.updateExtensionListener(options.extensionListenerEnabled) }
+            if !options.sourceAppleMusic { clearAirPlay() }
         }
+        if old.catalogRegion != options.catalogRegion {
+            let stores = options.catalogRegion.storefronts
+            // Do not let a slower, earlier region update overwrite the most recent choice.
+            storefrontTask = Task { [previous = storefrontTask, catalog] in
+                await previous?.value
+                await catalog.updateStorefronts(stores)
+            }
+        }
+        if artworkChanged {
+            invalidatePendingWork()
+            artwork.clear()
+            clearArtworkPresentation()
+        }
+        if old.showWhenPaused != options.showWhenPaused { invalidatePendingWork() }
+        if old.mentionAirPlayDevice != options.mentionAirPlayDevice { lastAirPlayCheck = .distantPast }
+        scheduleRefresh(delay: .milliseconds(60))
     }
 
-    // MARK: Refresh loop
+    private func invalidatePendingWork() {
+        revision &+= 1
+        artwork.cancelPending()
+    }
+
+    public func invalidateArtworkCache() {
+        invalidatePendingWork()
+        artwork.clear()
+        clearArtworkPresentation()
+        scheduleRefresh(delay: .milliseconds(50))
+    }
 
     private func scheduleRefresh(delay: Duration = .milliseconds(120)) {
+        guard acceptsEvents else { return }
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.refresh()
-        }
-    }
-
-    private func tick() async {
-        let musicRunning = musicRunningProvider()
-        if isMusicRunning != musicRunning { isMusicRunning = musicRunning }
-        let discordRunning = discordRunningProvider()
-        if isDiscordRunning != discordRunning { isDiscordRunning = discordRunning }
-        await refresh()
-
-        // AirPlay device enumeration is comparatively slow, so poll it on the first tick and then every few ticks.
-        tickCount += 1
-        if tickCount == 1 || tickCount % 4 == 0 {
-            let devices = musicRunning ? await music.fetchActiveAirPlayDevices() : []
-            let output = devices.first
-            if output != airPlayOutput {
-                airPlayOutput = output
-                await refresh()
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
             }
-            let allDevices = musicRunning ? await music.fetchAirPlayDevices() : []
-            if allDevices != airPlayDevices { airPlayDevices = allDevices }
+            guard let self, !Task.isCancelled, self.acceptsEvents else { return }
+            self.debounceTask = nil
+            await self.refresh()
         }
     }
 
-    /// Fetches the current Apple Music snapshot and pushes the resulting presence.
+    static func pollDelay(options: PresenceOptions, visible: Bool, state: PlaybackState?) -> TimeInterval {
+        let base = min(max(options.pollInterval, 0.5), 10)
+        if !options.sourceAppleMusic && !options.sourceSpotify && !options.sourceTidal
+            && !options.sourceYouTubeMusic && !options.sourceOtherApps { return 30 }
+        if state == .playing { return visible ? base : max(base, 3) }
+        return max(base, visible ? 2 : 5)
+    }
+
+    private func scheduleNextPoll() {
+        guard isStarted else { return }
+        let delay = Self.pollDelay(options: options, visible: panelVisible, state: nowPlaying?.state)
+        pollTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay), tolerance: .milliseconds(120)) } catch { return }
+            guard let self, self.isStarted, !Task.isCancelled else { return }
+            self.pollTask = nil
+            await self.refresh()
+        }
+    }
+
+    /// Coalesce concurrent event and polling requests. A successful event-driven refresh resets
+    /// the fallback timer, avoiding back-to-back samples immediately after a track changes.
     public func refresh() async {
+        acceptsEvents = true
         if isRefreshing {
             needsAnotherPass = true
             return
         }
+        pollTask?.cancel()
+        pollTask = nil
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer {
+            isRefreshing = false
+            scheduleNextPoll()
+        }
         repeat {
             needsAnotherPass = false
             await performRefreshPass()
-        } while needsAnotherPass && started
+        } while needsAnotherPass && acceptsEvents
+    }
+
+    private func refreshProcesses() {
+        // Workspace launch/termination events invalidate these values. Reconcile occasionally
+        // for missed events instead of walking every process and its executable URL every tick.
+        let now = Date()
+        let reconcile = now.timeIntervalSince(lastProcessCheck) >= 30 || now < lastProcessCheck
+        if reconcile { lastProcessCheck = now }
+        if reconcile || musicRunningProvider != nil {
+            let running = musicRunningProvider?() ?? MusicBridge.isMusicRunning
+            if isMusicRunning != running { isMusicRunning = running }
+        }
+        if reconcile || discordRunningProvider != nil {
+            let running = discordRunningProvider?() ?? DiscordProcess.isRunning()
+            if isDiscordRunning != running { isDiscordRunning = running }
+        }
     }
 
     private func performRefreshPass() async {
-        let musicRunning = musicRunningProvider()
-        if isMusicRunning != musicRunning { isMusicRunning = musicRunning }
-        isDiscordRunning = discordRunningProvider()
-
-        let snapshot: NowPlaying? = musicRunning ? await music.fetchNowPlaying() : nil
-        if snapshot != nowPlaying {
-            nowPlaying = snapshot
-        }
-        if !musicRunning, airPlayOutput != nil {
-            airPlayOutput = nil
-        }
+        let current = revision
+        refreshProcesses()
+        let sample = await music.fetchNowPlaying()
+        guard current == revision else { return }
         let controllable = await music.activeSourceSupportsControl()
+        guard current == revision else { return }
+
+        if nowPlaying?.trackKey != sample?.trackKey {
+            artwork.cancelPending()
+            clearArtworkPresentation()
+        }
+        if let sample, let last = nowPlaying {
+            if !sample.continuesPlayback(of: last) { nowPlaying = sample }
+        } else if nowPlaying != sample {
+            nowPlaying = sample
+        }
+        let playing = sample?.state == .playing
+        if isPlaying != playing { isPlaying = playing }
         if canControlPlayback != controllable { canControlPlayback = controllable }
-        await syncPresence()
+
+        await updateAirPlay(revision: current)
+        guard current == revision else { return }
+        await syncPresence(revision: current)
+    }
+
+    private func clearAirPlay() {
+        if airPlayOutput != nil { airPlayOutput = nil }
+        if !airPlayDevices.isEmpty { airPlayDevices = [] }
+        lastAirPlayCheck = .distantPast
+    }
+
+    private func updateAirPlay(revision current: UInt64) async {
+        guard options.sourceAppleMusic, isMusicRunning, nowPlaying?.source == .appleMusic else {
+            clearAirPlay()
+            return
+        }
+        let usesDevice = options.mentionAirPlayDevice || (options.useCustomTemplate
+            && (options.detailsTemplate.contains("{device}") || options.stateTemplate.contains("{device}")))
+        let now = Date()
+        // One listing provides both active flags and names. Hidden controls never poll
+        // AirPlay unless the output name can appear on a visible Discord activity.
+        let publishable = nowPlaying?.state == .playing || options.showWhenPaused
+        guard panelVisible || (sharingEnabled && isDiscordRunning && publishable && usesDevice) else { return }
+        guard now.timeIntervalSince(lastAirPlayCheck) >= 10 || now < lastAirPlayCheck else { return }
+        let devices = await music.fetchAirPlayDevices()
+        guard revision == current else { return }
+        lastAirPlayCheck = now
+        let output = devices.first { $0.isActive && !$0.isComputer }?.name
+        if airPlayOutput != output { airPlayOutput = output }
+        if airPlayDevices != devices { airPlayDevices = devices }
+    }
+
+    private func clearArtworkPresentation() {
+        presentedTrack = nil
+        presentedCover = nil
+        if artworkURL != nil { artworkURL = nil }
+        if trackLink != nil { trackLink = nil }
+    }
+
+    private func present(_ snapshot: NowPlaying, artwork resolved: ResolvedArtwork?) {
+        let changed = snapshot.trackKey != presentedTrack || snapshot.artworkURL != presentedCover
+            || artworkURL != resolved?.imageURL
+        if artworkURL != resolved?.imageURL { artworkURL = resolved?.imageURL }
+        let link = resolved?.trackViewURL.flatMap { URL(string: $0) }
+        if trackLink != link { trackLink = link }
+        if changed {
+            presentedTrack = snapshot.trackKey
+            presentedCover = snapshot.artworkURL
+            onArtworkResolved?(snapshot, resolved?.imageURL)
+        }
     }
 
     // MARK: Presence sync
 
-    private func syncPresence() async {
-        let now = Date()
-        var desired: DiscordActivity?
-
-        if let snapshot = nowPlaying, snapshot.state != .stopped {
-            let art = await artwork(for: snapshot)
-            if artworkURL != art?.imageURL { artworkURL = art?.imageURL }
-            let link = art?.trackViewURL.flatMap { URL(string: $0) }
-            if trackLink != link { trackLink = link }
-            onArtworkResolved?(snapshot, art?.imageURL)
-            desired = ActivityBuilder.activity(
-                for: snapshot,
-                artwork: art,
-                options: options,
-                now: now,
-                airPlayDevice: snapshot.source == .appleMusic ? airPlayOutput : nil
-            )
-        } else {
-            if artworkURL != nil { artworkURL = nil }
-            if trackLink != nil { trackLink = nil }
+    private func syncPresence(revision current: UInt64) async {
+        guard let sample = nowPlaying, sample.state != .stopped else {
+            artwork.cancelPending()
+            clearArtworkPresentation()
+            await clearPresenceIfNeeded()
+            return
         }
-
-        guard let snapshot = nowPlaying, let desired else {
+        let publishable = sample.state == .playing || options.showWhenPaused
+        guard sharingEnabled, isDiscordRunning, publishable else {
+            artwork.cancelPending()
+            present(sample, artwork: sharingEnabled ? artwork.cachedArtwork(for: sample.trackKey) : nil)
+            await clearPresenceIfNeeded()
+            if sharingEnabled && !isDiscordRunning && publishable && connection != .waitingForDiscord {
+                connection = .waitingForDiscord
+            }
+            return
+        }
+        await storefrontTask?.value
+        guard current == revision else { return }
+        let resolved = await artwork.resolve(sample, options: options) { [weak self] in
+            guard let self, self.sharingEnabled, self.nowPlaying?.trackKey == sample.trackKey else { return }
+            self.scheduleRefresh(delay: .milliseconds(50))
+        }
+        guard current == revision else { return }
+        present(sample, artwork: resolved)
+        let now = Date()
+        let device = sample.source == .appleMusic ? airPlayOutput : nil
+        let settings = presentationRevision
+        // Skip even formatting the activity for a normal clock tick.
+        if let sent, sent.sample == sample, sent.artwork == resolved, sent.device == device,
+           sent.presentationRevision == settings, (0..<heartbeatInterval).contains(now.timeIntervalSince(sent.sentAt)) {
+            return
+        }
+        guard let desired = ActivityBuilder.activity(
+            for: sample, artwork: resolved, options: options, now: now,
+            airPlayDevice: device
+        ) else {
             await clearPresenceIfNeeded()
             return
         }
 
-        let fingerprint = Self.fingerprint(of: desired)
-        let shouldSend = shouldSendActivity(
-            fingerprint: fingerprint,
-            snapshot: snapshot,
-            now: now
-        )
-        guard shouldSend else { return }
+        // Equatable payload comparison avoids encoding and sorting JSON on every sample.
+        var payload = desired
+        payload.timestamps = nil
+        let hasProgress = desired.timestamps != nil
+        guard shouldSend(payload, sample: sample, hasProgress: hasProgress, now: now) else { return }
 
-        // Make sure we have a live Discord connection before sending.
-        if !(await discord.isConnected) {
-            let connected = await ensureConnected(now: now)
-            guard connected else { return }
+        await disconnectTask?.value
+        guard current == revision else { return }
+        let connected = await discord.isConnected
+        guard current == revision else { return }
+        if !connected {
+            guard await ensureConnected(now: now, revision: current), current == revision else { return }
         }
-
+        let session = connectionSerial
+        let write = Task { [discord] in try await discord.setActivity(desired) }
+        pendingWrite = write
+        defer { pendingWrite = nil }
         do {
-            try await discord.setActivity(desired)
+            try await write.value
+            guard connectionSerial == session else { return }
             sent = SentState(
-                fingerprint: fingerprint,
-                trackKey: snapshot.trackKey,
-                state: snapshot.state,
-                positionAtSend: snapshot.position(at: now),
-                sentAt: now,
-                generation: connectionGeneration
+                payload: payload, sample: sample, artwork: resolved, device: device,
+                presentationRevision: settings, hasProgress: hasProgress, sentAt: now
             )
             if !isPresenceActive { isPresenceActive = true }
             lastSyncedAt = now
             if lastError != nil { lastError = nil }
-            if !connection.isConnected { connection = .connected(currentUser) }
-            logger.info("Presence updated: \(desired.details ?? "-", privacy: .private) — \(desired.state ?? "-", privacy: .private) [artwork: \(desired.assets?.largeImage != nil ? "yes" : "no", privacy: .public), progress: \(desired.timestamps != nil ? "yes" : "no", privacy: .public)]")
+            if !connection.isConnected { connection = .connected(nil) }
+            logger.info("Presence updated for \(sample.title, privacy: .private)")
         } catch {
-            await handleSendFailure(error)
+            if connectionSerial == session { await handleSendFailure(error) }
         }
     }
 
-    private var currentUser: DiscordUser?
+    private func shouldSend(_ payload: DiscordActivity, sample: NowPlaying, hasProgress: Bool, now: Date) -> Bool {
+        guard let sent else { return true }
+        if sent.payload != payload || sent.sample.trackKey != sample.trackKey || sent.sample.state != sample.state
+            || sent.sample.duration != sample.duration || sent.hasProgress != hasProgress { return true }
+        let elapsed = now.timeIntervalSince(sent.sentAt)
+        if elapsed >= heartbeatInterval || elapsed < 0 { return true }
+        return abs(sample.position(at: now) - sent.sample.position(at: now)) > 2.5
+    }
 
     private func clearPresenceIfNeeded() async {
         guard sent != nil || isPresenceActive else { return }
         sent = nil
-        let wasActive = isPresenceActive
         isPresenceActive = false
-        guard wasActive, await discord.isConnected else { return }
+        let session = connectionSerial
+        let write = Task { [discord] in try await discord.setActivity(nil) }
+        pendingWrite = write
+        defer { pendingWrite = nil }
         do {
-            try await discord.setActivity(nil)
-            logger.info("Presence cleared")
+            try await write.value
         } catch {
-            await handleSendFailure(error)
+            if connectionSerial == session { await handleSendFailure(error) }
         }
     }
 
-    private func shouldSendActivity(fingerprint: String, snapshot: NowPlaying, now: Date) -> Bool {
-        guard let sent else { return true }
-        if sent.fingerprint != fingerprint { return true }
-        if sent.generation != connectionGeneration { return true }
-        if sent.state != snapshot.state { return true }
-        if now.timeIntervalSince(sent.sentAt) >= heartbeatInterval { return true }
-        // Detect seeks / repeat-one loops: the real position diverged from what we last published.
-        let expected = sent.state == .playing
-            ? sent.positionAtSend + now.timeIntervalSince(sent.sentAt)
-            : sent.positionAtSend
-        let actual = snapshot.position(at: now)
-        if abs(actual - expected) > 2.5 { return true }
-        return false
-    }
-
-    /// Connects to Discord if possible. Returns true when connected.
-    private func ensureConnected(now: Date) async -> Bool {
-        guard isDiscordRunning else {
-            if connection != .waitingForDiscord { connection = .waitingForDiscord }
-            return false
-        }
-        if now.timeIntervalSince(lastConnectAttempt) < reconnectCooldown {
-            return false
-        }
+    private func ensureConnected(now: Date, revision current: UInt64) async -> Bool {
+        let elapsed = now.timeIntervalSince(lastConnectAttempt)
+        guard elapsed < 0 || elapsed >= reconnectCooldown else { return false }
         lastConnectAttempt = now
-        if connection != .connecting { connection = .connecting }
+        connection = .connecting
+        let session = connectionSerial
         do {
             let user = try await discord.connect()
-            currentUser = user
-            connectionGeneration += 1
+            guard connectionSerial == session else { return false }
             connection = .connected(user)
-            logger.info("Connected to Discord as \(user?.displayName ?? "unknown", privacy: .private)")
-            return true
+            return current == revision
         } catch {
+            guard connectionSerial == session else { return false }
             let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
             lastError = message
             logger.error("Discord connection failed: \(message, privacy: .public)")
@@ -480,188 +581,32 @@ public final class PresenceController {
 
     private func handleSendFailure(_ error: Error) async {
         let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        lastError = message
         logger.error("Failed to update Discord presence: \(message, privacy: .public)")
-        sent = nil
-        isPresenceActive = false
-        await discord.disconnect()
-        connectionGeneration += 1
+        disconnect(clear: false)
+        lastError = message
         lastConnectAttempt = Date()
         connection = isDiscordRunning ? .failed(message) : .waitingForDiscord
+        await disconnectTask?.value
     }
 
-    private func handleDiscordTerminated() async {
+    /// Serialize teardown after any in-flight write. A fast private → public toggle cannot
+    /// publish the new track until the old activity has actually been cleared.
+    private func disconnect(clear: Bool) {
+        connectionSerial &+= 1
+        let hadActivity = isPresenceActive || sent != nil || pendingWrite != nil
+        let oldClient = discord
+        let previous = disconnectTask
+        let write = pendingWrite
+        disconnectTask = Task {
+            await previous?.value
+            try? await write?.value
+            if clear && hadActivity { try? await oldClient.setActivity(nil) }
+            await oldClient.disconnect()
+        }
         sent = nil
         isPresenceActive = false
-        currentUser = nil
-        connectionGeneration += 1
-        await discord.disconnect()
-        isDiscordRunning = discordRunningProvider()
-        connection = isDiscordRunning ? .disconnected : .waitingForDiscord
-    }
-
-    /// Drops cached artwork lookups and re-evaluates the current track (used by "Clear caches").
-    public func invalidateArtworkCache() {
-        resetArtworkCache()
-        scheduleRefresh(delay: .milliseconds(50))
-    }
-
-    private func resetArtworkCache() {
-        artworkEpoch &+= 1
-        for task in artworkTasks.values { task.cancel() }
-        artworkTasks.removeAll()
-        artworkCache.removeAll()
-    }
-
-    // MARK: Artwork
-
-    /// Returns artwork for the snapshot, waiting at most `artworkWaitSeconds` for a fresh lookup.
-    private func artwork(for snapshot: NowPlaying) async -> ResolvedArtwork? {
-        let key = snapshot.trackKey
-        let now = Date()
-        if let cached = artworkCache[key] {
-            switch cached {
-            case .resolved(let art, let expiresAt):
-                if let expiresAt, expiresAt <= now {
-                    // A temporary upload expired; resolve again.
-                    artworkCache[key] = nil
-                } else {
-                    return art
-                }
-            case .unavailable(let until):
-                if until > now { return nil }
-                // Transient failures are only remembered briefly; retry now.
-                artworkCache[key] = nil
-            }
-        }
-
-        let epoch = artworkEpoch
-        let task: Task<ArtworkOutcome?, Never>
-        if let existing = artworkTasks[key] {
-            task = existing
-        } else {
-            task = startArtworkTask(for: snapshot, key: key, epoch: epoch)
-        }
-        let resolved = await Self.firstValue(of: task, timeoutSeconds: artworkWaitSeconds)
-        guard artworkEpoch == epoch else { return nil }
-        if let resolved {
-            artworkCache[key] = .resolved(resolved.artwork, expiresAt: resolved.expiresAt)
-            return resolved.artwork
-        }
-        return nil
-    }
-
-    private func startArtworkTask(for snapshot: NowPlaying, key: String, epoch: Int) -> Task<ArtworkOutcome?, Never> {
-        let catalog = self.catalog
-        let uploader = self.uploader
-        let injectedImgBB = self.imgbbUploader
-        let animatedResolver = self.animatedArtworkResolver
-        let music = self.music
-        let options = self.options
-        let snapshotCopy = snapshot
-
-        let task = Task.detached(priority: .utility) { () -> ArtworkOutcome? in
-            if options.useCatalogArtwork, let match = await catalog.match(for: snapshotCopy) {
-                // Opt-in animated artwork: replace the static cover with a hosted GIF when the
-                // album has an ambient video and an ImgBB key is configured.
-                if options.animatedArtwork, !Task.isCancelled {
-                    let key = options.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !key.isEmpty, let gif = await animatedResolver.gifURL(for: match, apiKey: key) {
-                        return ArtworkOutcome(
-                            artwork: ResolvedArtwork(
-                                imageURL: gif.absoluteString,
-                                trackViewURL: match.trackViewURL,
-                                artistViewURL: match.artistViewURL,
-                                collectionViewURL: match.collectionViewURL
-                            ),
-                            expiresAt: nil
-                        )
-                    }
-                }
-                return ArtworkOutcome(artwork: match, expiresAt: nil)
-            }
-            guard options.uploadLocalArtwork, !Task.isCancelled else { return nil }
-            guard let data = await music.fetchArtworkData(for: snapshotCopy.trackKey), !data.isEmpty, !Task.isCancelled else { return nil }
-            let ext = Self.imageFileExtension(for: data)
-            let chosen: ArtworkUploading
-            if options.artworkHost == .imgbb, !options.imgbbAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                chosen = injectedImgBB ?? ImgBBUploader(apiKey: options.imgbbAPIKey)
-            } else {
-                chosen = uploader
-            }
-            do {
-                let uploaded = try await chosen.upload(data, fileExtension: ext)
-                return ArtworkOutcome(artwork: ResolvedArtwork(imageURL: uploaded.url), expiresAt: uploaded.expiresAt)
-            } catch {
-                return nil
-            }
-        }
-        artworkTasks[key] = task
-        Task { @MainActor [weak self] in
-            let result = await task.value
-            guard let self, self.artworkEpoch == epoch else { return }
-            if self.artworkTasks[key] == task { self.artworkTasks[key] = nil }
-            if let result {
-                self.artworkCache[key] = .resolved(result.artwork, expiresAt: result.expiresAt)
-            } else {
-                self.artworkCache[key] = .unavailable(until: Date().addingTimeInterval(Self.negativeArtworkTTL))
-            }
-        }
-        return task
-    }
-
-    // MARK: Helpers
-
-    /// JSON fingerprint of an activity ignoring its timestamps (which drift every send).
-    private static func fingerprint(of activity: DiscordActivity) -> String {
-        var copy = activity
-        copy.timestamps = nil
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(copy) else { return UUID().uuidString }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    nonisolated private static func imageFileExtension(for data: Data) -> String {
-        let bytes = [UInt8](data.prefix(12))
-        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
-        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
-        if bytes.starts(with: [0x47, 0x49, 0x46]) { return "gif" }
-        if bytes.count >= 12, bytes[0..<4] == [0x52, 0x49, 0x46, 0x46], bytes[8..<12] == [0x57, 0x45, 0x42, 0x50] { return "webp" }
-        if bytes.starts(with: [0x42, 0x4D]) { return "bmp" }
-        return "png"
-    }
-
-    /// Awaits `task` but gives up after `timeoutSeconds`, returning `nil` without cancelling the task.
-    static func firstValue<T: Sendable>(of task: Task<T?, Never>, timeoutSeconds: Double) async -> T? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-            let gate = ResumeGate(continuation)
-            Task {
-                let value = await task.value
-                gate.resume(with: value)
-            }
-            Task {
-                try? await Task.sleep(for: .milliseconds(Int(timeoutSeconds * 1000)))
-                gate.resume(with: nil)
-            }
-        }
-    }
-}
-
-/// Ensures a continuation is resumed exactly once even if two racing tasks finish.
-private final class ResumeGate<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T?, Never>?
-
-    init(_ continuation: CheckedContinuation<T?, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume(with value: T?) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: value)
+        connection = .disconnected
+        lastConnectAttempt = .distantPast
+        lastError = nil
     }
 }

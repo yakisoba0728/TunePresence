@@ -7,10 +7,13 @@ import TunePresenceCore
 final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
     private let model: AppModel
 
-    init(model: AppModel) {
+    private let onStart: () -> Void
+
+    init(model: AppModel, onStart: @escaping () -> Void) {
         self.model = model
+        self.onStart = onStart
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -41,11 +44,14 @@ final class WelcomeWindowController: NSWindowController, NSWindowDelegate {
     private func finish() {
         model.settings.hasCompletedOnboarding = true
         close()
+        onStart()
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Closing the welcome window manually also counts as completing onboarding.
-        model.settings.hasCompletedOnboarding = true
+        // Closing setup is not consent to start playback detection or sharing.
+        if !model.settings.hasCompletedOnboarding {
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
     }
 }
 
@@ -57,11 +63,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     init(model: AppModel) {
         self.model = model
-        let root = PopoverView(topInset: 24).environment(model)
+        let root = PopoverView(topInset: 24)
+            .environment(model)
+            .fixedSize(horizontal: true, vertical: true)
         let hosting = NSHostingView(rootView: root)
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
-        let size = NSSize(width: max(fitting.width, 364), height: max(fitting.height, 620))
+        // The empty, browser-only and full transport panels have different heights.
+        let size = NSSize(width: max(fitting.width, 364), height: max(fitting.height, 1))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],

@@ -125,3 +125,38 @@ final class SpotifyBridgeTests: XCTestCase {
         XCTAssertNil(artwork)
     }
 }
+
+extension SpotifyBridgeTests {
+    func testNativeURIProvidesAnExactButtonWithoutSharingParameters() throws {
+        let id = "4mNRl2h6k1H3kQ1yQ0qL5Y"
+        let uri = "spotify:track:\(id)"
+        let expected = "https://open.spotify.com/track/\(id)"
+        let item = try XCTUnwrap(SpotifyBridge.parseNowPlaying(from: playingDescriptor(trackURL: uri), sampledAt: Date()))
+        XCTAssertEqual(item.sourceURL, expected)
+        XCTAssertEqual(item.trackID, id)
+        let button = ActivityBuilder.buttons(for: item, artwork: nil, style: .spotify)?.first
+        XCTAssertEqual(button?.label, "Listen on Spotify")
+        XCTAssertEqual(button?.url, expected)
+        XCTAssertEqual(SpotifyLink.canonicalURL("https://open.spotify.com/intl-ko/track/\(id)?si=example"), expected)
+        XCTAssertEqual(SpotifyLink.canonicalURL("spotify:episode:\(id)"), "https://open.spotify.com/episode/\(id)")
+        XCTAssertNil(SpotifyLink.canonicalURL("https://open.spotify.com/playlist/\(id)"))
+        XCTAssertNil(SpotifyLink.canonicalURL("https://open.spotify.com/track/short"))
+    }
+
+    func testPositionOnlySampleUpdatesSameTrackAndRequestsMetadataOnChange() throws {
+        let id = "4mNRl2h6k1H3kQ1yQ0qL5Y"
+        let sample = try XCTUnwrap(SpotifyBridge.parseNowPlaying(from: playingDescriptor(), sampledAt: Date()))
+        let identity = try XCTUnwrap(sample.sourceURL)
+        let now = sample.sampledAt.addingTimeInterval(4)
+        let descriptor = list([string("playing"), string("spotify:track:\(id)"), double(161)])
+        guard case .updated(let result) = DesktopSample.parse(descriptor, previous: sample, identity: identity, now: now)
+        else { return XCTFail("Expected position update") }
+        XCTAssertEqual(result.position, 161)
+        XCTAssertEqual(result.sampledAt, now)
+        XCTAssertEqual(result.trackKey, sample.trackKey)
+        let changed = list([string("playing"), string("different"), double(3)])
+        XCTAssertEqual(DesktopSample.parse(changed, previous: sample, identity: identity, now: now), .needsMetadata)
+        let paused = list([string("paused")])
+        XCTAssertEqual(DesktopSample.parse(paused, previous: sample, identity: identity, now: now), .needsMetadata)
+    }
+}

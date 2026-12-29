@@ -47,6 +47,9 @@ final class AnimatedArtworkResolverTests: XCTestCase {
         XCTAssertTrue(AnimatedArtworkResolver.frameTimes(duration: 0).isEmpty)
         XCTAssertTrue(AnimatedArtworkResolver.frameTimes(duration: .nan).isEmpty)
         XCTAssertTrue(AnimatedArtworkResolver.frameTimes(duration: 5, fps: 0).isEmpty)
+        XCTAssertTrue(AnimatedArtworkResolver.frameTimes(duration: 5, maxDuration: -.infinity).isEmpty)
+        XCTAssertTrue(AnimatedArtworkResolver.frameTimes(duration: 5, maxDuration: 0).isEmpty)
+        XCTAssertEqual(AnimatedArtworkResolver.frameTimes(duration: 5, fps: .greatestFiniteMagnitude).count, 120)
         // Very short clips still produce one frame.
         XCTAssertEqual(AnimatedArtworkResolver.frameTimes(duration: 0.02, fps: 10, maxDuration: 2.6).count, 1)
     }
@@ -75,6 +78,8 @@ final class AnimatedArtworkResolverTests: XCTestCase {
     // MARK: Live pipeline (network)
 
     func testLiveAlbumPageToGIF() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_NETWORK_TESTS"] == "1",
+                          "Live catalog and artwork checks are opt-in")
         // "1989 (Taylor's Version)" has an animated cover.
         guard let page = AnimatedArtworkResolver.albumPageURL(from: "https://music.apple.com/us/album/1989-taylors-version/1713845538") else {
             return XCTFail("page URL")

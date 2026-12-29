@@ -3,262 +3,248 @@ import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
 
-/// First-launch onboarding window content.
-struct WelcomeView: View {
-    @Environment(AppModel.self) private var model
-    var onFinish: () -> Void
+/// First-run choices are drafts. Nothing is persisted or activated until Start.
+struct SetupChoices {
+    var options: PresenceOptions = {
+        var options = PresenceOptions()
+        options.sourceOtherApps = false
+        return options
+    }()
+    var sharing = true
+    var updates = true
+    var login = false
 
-    var body: some View {
-        let l10n = model.l10n
-        VStack(spacing: 0) {
-            Spacer(minLength: 34)
-
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 100, height: 100)
-                .shadow(color: Theme.pink.opacity(0.5), radius: 24, y: 12)
-
-            Text(l10n.t("welcome.title"))
-                .font(.system(size: 25, weight: .bold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .padding(.top, 18)
-
-            Text(l10n.t("welcome.subtitle"))
-                .font(.system(size: 13.5))
-                .foregroundStyle(.white.opacity(0.72))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 48)
-                .padding(.top, 8)
-
-            VStack(alignment: .leading, spacing: 14) {
-                featureRow(
-                    icon: "menubar.rectangle",
-                    tint: Theme.coral,
-                    title: l10n.t("welcome.feature1.title"),
-                    body: l10n.t("welcome.feature1.body")
-                )
-                featureRow(
-                    icon: "photo.on.rectangle.angled",
-                    tint: Theme.pink,
-                    title: l10n.t("welcome.feature2.title"),
-                    body: l10n.t("welcome.feature2.body")
-                )
-                featureRow(
-                    icon: "lock.shield.fill",
-                    tint: Theme.violet,
-                    title: l10n.t("welcome.feature3.title"),
-                    body: l10n.t("welcome.feature3.body")
-                )
-            }
-            .padding(.horizontal, 44)
-            .padding(.top, 26)
-
-            Spacer(minLength: 16)
-
-            permissionCard(l10n)
-                .padding(.horizontal, 30)
-
-            Toggle(isOn: Binding(
-                get: { model.settings.launchAtLogin },
-                set: { model.settings.setLaunchAtLogin($0) }
-            )) {
-                Text(l10n.t("welcome.launchAtLogin"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.86))
-            }
-            .toggleStyle(.checkbox)
-            .padding(.top, 14)
-
-            Text(l10n.t("welcome.note"))
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.48))
-                .multilineTextAlignment(.center)
-                .padding(.top, 8)
-
-            Button(action: onFinish) {
-                Text(l10n.t("welcome.start"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Theme.accent)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(
-                                LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.0)], startPoint: .top, endPoint: .center)
-                            )
-                    )
-                    .shadow(color: Theme.pink.opacity(0.4), radius: 14, y: 6)
-            }
-            .buttonStyle(PressButtonStyle())
-            .padding(.horizontal, 30)
-            .padding(.top, 16)
-            .padding(.bottom, 28)
-        }
-        .frame(width: 500, height: 680)
-        .background(WelcomeBackground())
-        .environment(\.colorScheme, .dark)
-        .localizedLayoutDirection(l10n)
-        .task {
-            model.refreshAccessStatus()
-        }
+    var hasPlayer: Bool {
+        options.sourceAppleMusic || options.sourceSpotify || options.sourceTidal
+            || options.sourceYouTubeMusic || options.sourceOtherApps
     }
 
-    private func featureRow(icon: String, tint: Color, title: String, body: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(.white.opacity(0.07))
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(.white.opacity(0.09), lineWidth: 0.5)
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            .frame(width: 36, height: 36)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(body)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.64))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    @ViewBuilder
-    private func permissionCard(_ l10n: L10n) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .top, spacing: 11) {
-                ZStack {
-                    Circle()
-                        .fill(permissionTint.opacity(0.2))
-                    Image(systemName: permissionIcon)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(permissionTint)
-                }
-                .frame(width: 34, height: 34)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(permissionTitle(l10n))
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text(permissionBody(l10n))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.64))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-
-            if model.musicAccessGranted != true {
-                Button {
-                    Task { await model.requestMusicAccess() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if model.isRequestingAccess {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                        } else {
-                            Image(systemName: "checkmark.shield")
-                                .font(.system(size: 11, weight: .bold))
-                        }
-                        Text(l10n.t("welcome.permission.button"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(.white.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
-                }
-                .buttonStyle(PressButtonStyle())
-                .disabled(model.isRequestingAccess)
-            }
-        }
-        .padding(15)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.white.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.white.opacity(0.11), lineWidth: 0.5)
-        )
-    }
-
-    private var permissionTint: Color {
-        switch model.musicAccessGranted {
-        case .some(true): return Theme.green
-        case .some(false): return Theme.red
-        case .none: return Theme.orange
-        }
-    }
-
-    private var permissionIcon: String {
-        switch model.musicAccessGranted {
-        case .some(true): return "checkmark"
-        case .some(false): return "exclamationmark"
-        case .none: return "lock.open.fill"
-        }
-    }
-
-    private func permissionTitle(_ l10n: L10n) -> String {
-        switch model.musicAccessGranted {
-        case .some(true): return l10n.t("welcome.permission.granted")
-        case .some(false): return l10n.t("welcome.permission.denied")
-        case .none: return l10n.t("welcome.permission.title")
-        }
-    }
-
-    private func permissionBody(_ l10n: L10n) -> String {
-        switch model.musicAccessGranted {
-        case .some(true): return l10n.t("welcome.permission.grantedBody")
-        case .some(false): return l10n.t("welcome.permission.deniedBody")
-        case .none: return l10n.t("welcome.permission.body")
-        }
+    @MainActor
+    func apply(to settings: AppSettings) {
+        var choices = options
+        if !sharing { choices.useCatalogArtwork = false }
+        if !choices.useCatalogArtwork { choices.uploadLocalArtwork = false }
+        settings.presence = choices
+        settings.sharingEnabled = sharing
+        settings.checkForUpdatesAutomatically = updates
+        if login != settings.launchAtLogin { settings.setLaunchAtLogin(login) }
     }
 }
 
-private struct WelcomeBackground: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.075, green: 0.07, blue: 0.115),
-                    Color(red: 0.042, green: 0.042, blue: 0.07),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            glow(Theme.coral, opacity: 0.34, size: 780, x: 220, y: -310)
-            glow(Theme.violet, opacity: 0.30, size: 720, x: -230, y: 330)
-        }
-        .ignoresSafeArea()
-        .clipped()
+struct WelcomeView: View {
+    @Environment(AppModel.self) private var model
+    @State private var choices = SetupChoices()
+    @State private var showingSharing = false
+    var onFinish: () -> Void
+
+    init(showSharing: Bool = false, onFinish: @escaping () -> Void) {
+        _showingSharing = State(initialValue: showSharing)
+        self.onFinish = onFinish
     }
 
-    private func glow(_ color: Color, opacity: Double, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
-        Circle()
-            .fill(
-                RadialGradient(
-                    colors: [color.opacity(opacity), color.opacity(opacity * 0.45), color.opacity(opacity * 0.1), color.opacity(0)],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: size / 2
-                )
-            )
-            .frame(width: size, height: size)
-            .offset(x: x, y: y)
+    private var l10n: L10n { model.l10n }
+    private var copy: SetupCopy { .localized(l10n.resolved) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 72, height: 72)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("TunePresence").font(.system(size: 25, weight: .bold))
+                    Text(l10n.t("app.tagline")).foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer()
+                Text(showingSharing ? "2 / 2" : "1 / 2")
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .padding(.top, 36)
+            .padding(.bottom, 20)
+            HStack(spacing: 6) {
+                Capsule().fill(Theme.accentHorizontal)
+                Capsule().fill(showingSharing ? AnyShapeStyle(Theme.accentHorizontal) : AnyShapeStyle(Color.white.opacity(0.16)))
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(l10n.t(showingSharing ? "settings.section.presence" : "settings.section.sources"))
+                        .font(.system(size: 19, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    if showingSharing { sharingPage } else { playersPage }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 18)
+            }
+            .id(showingSharing)
+
+            HStack(spacing: 14) {
+                if showingSharing {
+                    Button(copy.back) { showingSharing = false }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 12)
+                }
+                Button {
+                    if showingSharing {
+                        choices.apply(to: model.settings)
+                        onFinish()
+                    } else {
+                        showingSharing = true
+                    }
+                } label: {
+                    Text(showingSharing ? l10n.t("welcome.start") : copy.next)
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 43)
+                        .background(Theme.accentHorizontal, in: RoundedRectangle(cornerRadius: 13))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(!choices.hasPlayer || model.isRequestingAccess)
+                .opacity(choices.hasPlayer && !model.isRequestingAccess ? 1 : 0.5)
+            }
+            .padding(.top, 12)
+            .padding(.bottom, 26)
+        }
+        .padding(.horizontal, 30)
+        .frame(width: 520, height: 640)
+        .foregroundStyle(.white)
+        .background {
+            LinearGradient(colors: [Color(red: 0.16, green: 0.12, blue: 0.22),
+                                    Color(red: 0.065, green: 0.058, blue: 0.10)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(RadialGradient(colors: [Theme.pink.opacity(0.23), .clear],
+                                        center: .topTrailing, startRadius: 0, endRadius: 345))
+                .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
+        .localizedLayoutDirection(l10n)
+        .onAppear { choices.login = model.settings.launchAtLogin }
+    }
+
+    @ViewBuilder private var playersPage: some View {
+        card {
+            option("source.appleMusic", symbol: "music.note", value: $choices.options.sourceAppleMusic)
+            Divider()
+            option("source.spotify", symbol: "waveform.circle", value: $choices.options.sourceSpotify)
+            Divider()
+            option("source.tidal", symbol: "diamond.fill", value: $choices.options.sourceTidal)
+            Divider()
+            option("source.youtubeMusic", symbol: "play.rectangle.fill", value: $choices.options.sourceYouTubeMusic)
+            Divider()
+            option("source.otherApps", symbol: "speaker.wave.2", value: $choices.options.sourceOtherApps)
+            Divider()
+            option("settings.sources.extension", symbol: "puzzlepiece.extension", value: $choices.options.extensionListenerEnabled)
+        }
+
+        if !choices.hasPlayer {
+            Label(l10n.t("popover.chooseSources"), systemImage: "exclamationmark.circle")
+                .font(.callout)
+                .foregroundStyle(.orange)
+        } else if choices.options.sourceAppleMusic {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(l10n.t(model.musicAccessGranted == true ? "welcome.permission.granted" : "welcome.permission.title"))
+                        .fontWeight(.semibold)
+                    Text(l10n.t(permissionDescription))
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if model.musicAccessGranted == true {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
+                } else {
+                    Button(l10n.t("welcome.permission.button")) {
+                        Task { await model.requestMusicAccess() }
+                    }
+                    .disabled(model.isRequestingAccess)
+                }
+            }
+        } else {
+            note("settings.sources.footnote")
+        }
+
+        if choices.options.extensionListenerEnabled {
+            Link(destination: AppLinks.extensionGuide) {
+                Label(l10n.t("settings.sources.guide"), systemImage: "arrow.up.right")
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .help(l10n.t("settings.sources.extensionFootnote"))
+        }
+    }
+
+    private var permissionDescription: String {
+        switch model.musicAccessGranted {
+        case .some(true): return "welcome.permission.grantedBody"
+        case .some(false): return "welcome.permission.deniedBody"
+        case .none: return "welcome.permission.body"
+        }
+    }
+
+    @ViewBuilder private var sharingPage: some View {
+        card {
+            option("sharing.enabled", symbol: "person.crop.circle", value: $choices.sharing, detail: copy.share)
+            if choices.sharing {
+                Divider()
+                option("settings.catalogArtwork", symbol: "photo", value: $choices.options.useCatalogArtwork, detail: copy.catalog)
+                if choices.options.useCatalogArtwork {
+                    Divider()
+                    option("settings.localArtwork", symbol: "icloud.and.arrow.up", value: $choices.options.uploadLocalArtwork, detail: copy.upload)
+                }
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(l10n.t("settings.update.auto") + " (GitHub)", isOn: $choices.updates)
+            Toggle(l10n.t("welcome.launchAtLogin"), isOn: $choices.login)
+        }
+        .toggleStyle(.checkbox)
+        .padding(.leading, 4)
+        note(choices.sharing ? "welcome.note" : "sharing.private")
+    }
+
+    private func note(_ key: String) -> some View {
+        Text(l10n.t(key))
+            .font(.callout)
+            .foregroundStyle(.white.opacity(0.8))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .padding(.horizontal, 15)
+            .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.10), lineWidth: 1))
+    }
+
+    private func option(_ key: String, symbol: String, value: Binding<Bool>, detail: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color(red: 1, green: 0.60, blue: 0.78))
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(l10n.t(key)).fontWeight(.medium)
+                if let detail {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Toggle(l10n.t(key), isOn: value)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityHint(detail ?? "")
+        }
+        .padding(.vertical, 10)
     }
 }

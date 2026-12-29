@@ -4,7 +4,7 @@ import Foundation
 enum KoreanStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music를 Discord 프로필에",
+        "app.tagline": "듣고 있는 음악을 Discord에",
         "header.connected": "연결됨",
         "header.connecting": "연결 중…",
         "header.waiting": "Discord 대기 중",
@@ -14,7 +14,18 @@ enum KoreanStrings {
 
         // Popover
         "popover.notPlaying": "재생 중인 곡 없음",
-        "popover.notPlayingHint": "Apple Music에서 곡을 재생하면 Discord 프로필에 자동으로 표시됩니다.",
+        "popover.notPlayingHint": "켜 둔 음악 앱에서 곡을 재생하세요.",
+        "sharing.enabled": "Discord에 공유",
+        "sharing.private": "공유 일시 정지",
+        "sharing.ready": "재생 대기 중",
+        "popover.copyTrack": "곡 제목과 아티스트 복사",
+        "popover.copyLink": "곡 링크 복사",
+        "popover.more": "추가 작업",
+        "popover.chooseSources": "음악 소스 선택",
+        "popover.openPlayer": "음악 앱 열기",
+        "popover.progress": "재생 위치",
+        "settings.preview": "미리보기",
+        "settings.sources.guide": "확장 프로그램 설치 안내",
         "popover.openMusic": "Apple Music 열기",
         "popover.listen": "Apple Music에서 듣기",
         "popover.showing": "Discord에 표시 중",
@@ -113,6 +124,11 @@ enum KoreanStrings {
 
         // General
         "settings.section.general": "일반",
+        "settings.apply": "적용",
+        "settings.clientID.invalid": "애플리케이션 ID는 숫자로만 입력하세요.",
+        "settings.shortcuts": "플레이어 단축키",
+        "settings.spaceKey": "스페이스 바",
+        "settings.refresh.footnote": "재생이 멈추거나 플레이어 창이 숨겨지면 확인 주기를 늘려 전력을 아낍니다.",
         "settings.menuBar": "메뉴 바 아이콘",
         "settings.menubar.always": "항상 표시",
         "settings.menubar.whilePlaying": "재생 중에만 표시",
@@ -158,14 +174,6 @@ enum KoreanStrings {
         "settings.update.availableBadge": "업데이트 가능: %@",
 
         // Welcome
-        "welcome.title": "TunePresence에 오신 것을 환영합니다",
-        "welcome.subtitle": "Apple Music에서 듣고 있는 곡을 Discord 프로필에 자동으로 공유하세요.",
-        "welcome.feature1.title": "메뉴 바에서 조용히 동작",
-        "welcome.feature1.body": "Dock 아이콘 없이 깔끔하게. 원하면 로그인 시 자동으로 시작합니다.",
-        "welcome.feature2.title": "정확한 앨범 아트",
-        "welcome.feature2.body": "커버, 제목, 아티스트와 실시간 진행률을 표시합니다.",
-        "welcome.feature3.title": "개인정보 보호 중심 설계",
-        "welcome.feature3.body": "재생 중인 곡 정보만 로컬 Discord 클라이언트로 전송됩니다.",
         "welcome.permission.title": "Apple Music 접근 허용",
         "welcome.permission.body": "macOS가 자동화 접근 권한을 요청합니다. 현재 곡을 읽고 재생을 제어하려면 필요합니다.",
         "welcome.permission.button": "권한 허용",
@@ -176,6 +184,5 @@ enum KoreanStrings {
         "welcome.note": "상태를 표시하려면 Discord 데스크톱 앱이 실행 중이어야 합니다.",
         "welcome.launchAtLogin": "로그인할 때 TunePresence 자동 실행",
         "welcome.start": "시작하기",
-        "welcome.skip": "권한 없이 계속",
     ]
 }

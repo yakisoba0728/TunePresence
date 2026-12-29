@@ -4,7 +4,7 @@ import Foundation
 enum EnglishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music on your Discord profile",
+        "app.tagline": "Your music on Discord",
         "header.connected": "Connected",
         "header.connecting": "Connecting…",
         "header.waiting": "Waiting for Discord",
@@ -14,7 +14,18 @@ enum EnglishStrings {
 
         // Popover
         "popover.notPlaying": "Not playing",
-        "popover.notPlayingHint": "Play something in Apple Music and it will appear on your Discord profile.",
+        "popover.notPlayingHint": "Start playback in an enabled player.",
+        "sharing.enabled": "Share on Discord",
+        "sharing.private": "Sharing paused",
+        "sharing.ready": "Waiting for playback",
+        "popover.copyTrack": "Copy song and artist",
+        "popover.copyLink": "Copy song link",
+        "popover.more": "More actions",
+        "popover.chooseSources": "Choose music sources",
+        "popover.openPlayer": "Open a player",
+        "popover.progress": "Playback position",
+        "settings.preview": "Preview",
+        "settings.sources.guide": "Extension guide",
         "popover.openMusic": "Open Apple Music",
         "popover.listen": "Listen on Apple Music",
         "popover.showing": "Showing on Discord",
@@ -113,6 +124,11 @@ enum EnglishStrings {
 
         // General
         "settings.section.general": "General",
+        "settings.apply": "Apply",
+        "settings.clientID.invalid": "Enter an application ID using digits only.",
+        "settings.shortcuts": "Player shortcuts",
+        "settings.spaceKey": "Space",
+        "settings.refresh.footnote": "The app checks less often when playback is idle or the player is hidden.",
         "settings.menuBar": "Menu bar icon",
         "settings.menubar.always": "Always show",
         "settings.menubar.whilePlaying": "Only while playing",
@@ -158,14 +174,6 @@ enum EnglishStrings {
         "settings.update.availableBadge": "Update available: %@",
 
         // Welcome
-        "welcome.title": "Welcome to TunePresence",
-        "welcome.subtitle": "Share what you're listening to in Apple Music on your Discord profile — automatically.",
-        "welcome.feature1.title": "Lives in your menu bar",
-        "welcome.feature1.body": "No Dock icon, no clutter. Starts with your Mac if you want.",
-        "welcome.feature2.title": "Real album artwork",
-        "welcome.feature2.body": "Shows the cover, title, artist and live progress.",
-        "welcome.feature3.title": "Private by design",
-        "welcome.feature3.body": "Only the track that's playing is sent to your local Discord client.",
         "welcome.permission.title": "Allow access to Apple Music",
         "welcome.permission.body": "macOS will ask for Automation access. TunePresence needs it to read the current track and control playback.",
         "welcome.permission.button": "Grant access",
@@ -176,6 +184,5 @@ enum EnglishStrings {
         "welcome.note": "The Discord desktop app must be running to show your status.",
         "welcome.launchAtLogin": "Open TunePresence automatically when I log in",
         "welcome.start": "Get started",
-        "welcome.skip": "Continue without access",
     ]
 }

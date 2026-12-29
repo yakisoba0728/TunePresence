@@ -5,7 +5,7 @@ import Foundation
 enum RussianStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music в вашем профиле Discord",
+        "app.tagline": "Ваша музыка в Discord",
         "header.connected": "Подключено",
         "header.connecting": "Подключение…",
         "header.waiting": "Ожидание Discord",
@@ -15,7 +15,18 @@ enum RussianStrings {
 
         // Popover
         "popover.notPlaying": "Ничего не воспроизводится",
-        "popover.notPlayingHint": "Включите музыку в Apple Music, и она появится в вашем профиле Discord.",
+        "popover.notPlayingHint": "Начните воспроизведение во включённом плеере.",
+        "sharing.enabled": "Показывать в Discord",
+        "sharing.private": "Публикация приостановлена",
+        "sharing.ready": "Ожидание музыки",
+        "popover.copyTrack": "Скопировать название и исполнителя",
+        "popover.copyLink": "Скопировать ссылку на трек",
+        "popover.more": "Другие действия",
+        "popover.chooseSources": "Выбрать источники музыки",
+        "popover.openPlayer": "Открыть плеер",
+        "popover.progress": "Позиция воспроизведения",
+        "settings.preview": "Предпросмотр",
+        "settings.sources.guide": "Инструкция по расширению",
         "popover.openMusic": "Открыть Apple Music",
         "popover.listen": "Слушать в Apple Music",
         "popover.showing": "Отображается в Discord",
@@ -114,6 +125,11 @@ enum RussianStrings {
 
         // General
         "settings.section.general": "Основные",
+        "settings.apply": "Применить",
+        "settings.clientID.invalid": "Идентификатор приложения должен содержать только цифры.",
+        "settings.shortcuts": "Горячие клавиши плеера",
+        "settings.spaceKey": "Пробел",
+        "settings.refresh.footnote": "Когда музыка не играет или плеер скрыт, приложение проверяет изменения реже.",
         "settings.menuBar": "Значок в строке меню",
         "settings.menubar.always": "Показывать всегда",
         "settings.menubar.whilePlaying": "Только во время воспроизведения",
@@ -159,14 +175,6 @@ enum RussianStrings {
         "settings.update.availableBadge": "Доступно обновление: %@",
 
         // Welcome
-        "welcome.title": "Добро пожаловать в TunePresence",
-        "welcome.subtitle": "Делитесь тем, что слушаете в Apple Music, в своём профиле Discord — автоматически.",
-        "welcome.feature1.title": "Живёт в строке меню",
-        "welcome.feature1.body": "Без значка в Dock и лишнего шума. Запускается вместе с Mac, если захотите.",
-        "welcome.feature2.title": "Настоящие обложки альбомов",
-        "welcome.feature2.body": "Показывает обложку, название, исполнителя и ход воспроизведения в реальном времени.",
-        "welcome.feature3.title": "Конфиденциальность по умолчанию",
-        "welcome.feature3.body": "В локальный клиент Discord передаются только данные о текущем треке.",
         "welcome.permission.title": "Разрешите доступ к Apple Music",
         "welcome.permission.body": "macOS запросит доступ к автоматизации. Он нужен TunePresence, чтобы считывать текущий трек и управлять воспроизведением.",
         "welcome.permission.button": "Разрешить доступ",
@@ -177,14 +185,13 @@ enum RussianStrings {
         "welcome.note": "Чтобы отображать статус, приложение Discord для Mac должно быть запущено.",
         "welcome.launchAtLogin": "Автоматически открывать TunePresence при входе в систему",
         "welcome.start": "Начать",
-        "welcome.skip": "Продолжить без доступа",
     ]
 }
 
 enum UkrainianStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music у вашому профілі Discord",
+        "app.tagline": "Ваша музика в Discord",
         "header.connected": "Підключено",
         "header.connecting": "Підключення…",
         "header.waiting": "Очікування Discord",
@@ -194,7 +201,18 @@ enum UkrainianStrings {
 
         // Popover
         "popover.notPlaying": "Нічого не відтворюється",
-        "popover.notPlayingHint": "Увімкніть музику в Apple Music, і вона з’явиться у вашому профілі Discord.",
+        "popover.notPlayingHint": "Запустіть відтворення в увімкненому програвачі.",
+        "sharing.enabled": "Показувати в Discord",
+        "sharing.private": "Показ призупинено",
+        "sharing.ready": "Очікування музики",
+        "popover.copyTrack": "Копіювати назву та виконавця",
+        "popover.copyLink": "Копіювати посилання на пісню",
+        "popover.more": "Інші дії",
+        "popover.chooseSources": "Вибрати джерела музики",
+        "popover.openPlayer": "Відкрити програвач",
+        "popover.progress": "Позиція відтворення",
+        "settings.preview": "Попередній перегляд",
+        "settings.sources.guide": "Посібник із розширення",
         "popover.openMusic": "Відкрити Apple Music",
         "popover.listen": "Слухати в Apple Music",
         "popover.showing": "Показано в Discord",
@@ -293,6 +311,11 @@ enum UkrainianStrings {
 
         // General
         "settings.section.general": "Загальні",
+        "settings.apply": "Застосувати",
+        "settings.clientID.invalid": "Ідентифікатор застосунку має містити лише цифри.",
+        "settings.shortcuts": "Клавіатурні скорочення програвача",
+        "settings.spaceKey": "Пробіл",
+        "settings.refresh.footnote": "Коли музика не грає або програвач приховано, застосунок рідше перевіряє зміни.",
         "settings.menuBar": "Значок у рядку меню",
         "settings.menubar.always": "Показувати завжди",
         "settings.menubar.whilePlaying": "Лише під час відтворення",
@@ -338,14 +361,6 @@ enum UkrainianStrings {
         "settings.update.availableBadge": "Доступне оновлення: %@",
 
         // Welcome
-        "welcome.title": "Ласкаво просимо до TunePresence",
-        "welcome.subtitle": "Діліться тим, що слухаєте в Apple Music, у своєму профілі Discord — автоматично.",
-        "welcome.feature1.title": "Живе в рядку меню",
-        "welcome.feature1.body": "Без значка в Dock і зайвого безладу. За бажанням запускається разом із Mac.",
-        "welcome.feature2.title": "Справжні обкладинки альбомів",
-        "welcome.feature2.body": "Показує обкладинку, назву, виконавця й перебіг відтворення в реальному часі.",
-        "welcome.feature3.title": "Приватність за задумом",
-        "welcome.feature3.body": "До локального клієнта Discord надсилаються лише дані про поточний трек.",
         "welcome.permission.title": "Дозвольте доступ до Apple Music",
         "welcome.permission.body": "macOS запитає доступ до автоматизації. Він потрібен TunePresence, щоб читати поточний трек і керувати відтворенням.",
         "welcome.permission.button": "Надати доступ",
@@ -356,14 +371,13 @@ enum UkrainianStrings {
         "welcome.note": "Щоб показувати статус, потрібно, щоб було запущено застосунок Discord для Mac.",
         "welcome.launchAtLogin": "Автоматично відкривати TunePresence під час входу в систему",
         "welcome.start": "Почати",
-        "welcome.skip": "Продовжити без доступу",
     ]
 }
 
 enum PolishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music na Twoim profilu Discord",
+        "app.tagline": "Twoja muzyka na Discordzie",
         "header.connected": "Połączono",
         "header.connecting": "Łączenie…",
         "header.waiting": "Oczekiwanie na Discord",
@@ -373,7 +387,18 @@ enum PolishStrings {
 
         // Popover
         "popover.notPlaying": "Nic nie jest odtwarzane",
-        "popover.notPlayingHint": "Włącz coś w Apple Music, a pojawi się to na Twoim profilu Discord.",
+        "popover.notPlayingHint": "Włącz muzykę w aktywnym odtwarzaczu.",
+        "sharing.enabled": "Udostępniaj na Discordzie",
+        "sharing.private": "Udostępnianie wstrzymane",
+        "sharing.ready": "Oczekiwanie na odtwarzanie",
+        "popover.copyTrack": "Kopiuj tytuł i wykonawcę",
+        "popover.copyLink": "Kopiuj link do utworu",
+        "popover.more": "Więcej czynności",
+        "popover.chooseSources": "Wybierz źródła muzyki",
+        "popover.openPlayer": "Otwórz odtwarzacz",
+        "popover.progress": "Pozycja odtwarzania",
+        "settings.preview": "Podgląd",
+        "settings.sources.guide": "Poradnik rozszerzenia",
         "popover.openMusic": "Otwórz Apple Music",
         "popover.listen": "Posłuchaj w Apple Music",
         "popover.showing": "Wyświetlane na Discord",
@@ -472,6 +497,11 @@ enum PolishStrings {
 
         // General
         "settings.section.general": "Ogólne",
+        "settings.apply": "Zastosuj",
+        "settings.clientID.invalid": "Identyfikator aplikacji może zawierać tylko cyfry.",
+        "settings.shortcuts": "Skróty odtwarzacza",
+        "settings.spaceKey": "Spacja",
+        "settings.refresh.footnote": "Gdy muzyka nie jest odtwarzana lub odtwarzacz jest ukryty, aplikacja sprawdza zmiany rzadziej.",
         "settings.menuBar": "Ikona na pasku menu",
         "settings.menubar.always": "Zawsze widoczna",
         "settings.menubar.whilePlaying": "Tylko podczas odtwarzania",
@@ -517,14 +547,6 @@ enum PolishStrings {
         "settings.update.availableBadge": "Dostępna aktualizacja: %@",
 
         // Welcome
-        "welcome.title": "Witaj w TunePresence",
-        "welcome.subtitle": "Udostępniaj to, czego słuchasz w Apple Music, na swoim profilu Discord — automatycznie.",
-        "welcome.feature1.title": "Mieszka na pasku menu",
-        "welcome.feature1.body": "Bez ikony w Docku i zbędnego bałaganu. W razie potrzeby uruchamia się razem z Makiem.",
-        "welcome.feature2.title": "Prawdziwe okładki albumów",
-        "welcome.feature2.body": "Pokazuje okładkę, tytuł, wykonawcę i postęp odtwarzania na żywo.",
-        "welcome.feature3.title": "Prywatność w standardzie",
-        "welcome.feature3.body": "Do lokalnego klienta Discord trafiają wyłącznie informacje o odtwarzanym utworze.",
         "welcome.permission.title": "Zezwól na dostęp do Apple Music",
         "welcome.permission.body": "macOS poprosi o dostęp do automatyzacji. TunePresence potrzebuje go, aby odczytywać bieżący utwór i sterować odtwarzaniem.",
         "welcome.permission.button": "Przyznaj dostęp",
@@ -535,14 +557,13 @@ enum PolishStrings {
         "welcome.note": "Aby wyświetlać status, musi być uruchomiona aplikacja Discord na komputer Mac.",
         "welcome.launchAtLogin": "Otwieraj TunePresence automatycznie przy logowaniu",
         "welcome.start": "Rozpocznij",
-        "welcome.skip": "Kontynuuj bez dostępu",
     ]
 }
 
 enum SwedishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music på din Discord-profil",
+        "app.tagline": "Din musik på Discord",
         "header.connected": "Ansluten",
         "header.connecting": "Ansluter…",
         "header.waiting": "Väntar på Discord",
@@ -552,7 +573,18 @@ enum SwedishStrings {
 
         // Popover
         "popover.notPlaying": "Spelar inget",
-        "popover.notPlayingHint": "Spela upp något i Apple Music så visas det på din Discord-profil.",
+        "popover.notPlayingHint": "Spela musik i en aktiverad spelare.",
+        "sharing.enabled": "Dela på Discord",
+        "sharing.private": "Delning pausad",
+        "sharing.ready": "Väntar på uppspelning",
+        "popover.copyTrack": "Kopiera låt och artist",
+        "popover.copyLink": "Kopiera låtlänk",
+        "popover.more": "Fler åtgärder",
+        "popover.chooseSources": "Välj musikkällor",
+        "popover.openPlayer": "Öppna spelare",
+        "popover.progress": "Uppspelningsposition",
+        "settings.preview": "Förhandsvisning",
+        "settings.sources.guide": "Guide till tillägget",
         "popover.openMusic": "Öppna Apple Music",
         "popover.listen": "Lyssna på Apple Music",
         "popover.showing": "Visas på Discord",
@@ -651,6 +683,11 @@ enum SwedishStrings {
 
         // General
         "settings.section.general": "Allmänt",
+        "settings.apply": "Använd",
+        "settings.clientID.invalid": "App-ID får bara innehålla siffror.",
+        "settings.shortcuts": "Kortkommandon i spelaren",
+        "settings.spaceKey": "Mellanslag",
+        "settings.refresh.footnote": "Appen söker mer sällan efter ändringar när ingen musik spelas eller spelaren är dold.",
         "settings.menuBar": "Ikon i menyraden",
         "settings.menubar.always": "Visa alltid",
         "settings.menubar.whilePlaying": "Endast vid uppspelning",
@@ -696,14 +733,6 @@ enum SwedishStrings {
         "settings.update.availableBadge": "Uppdatering tillgänglig: %@",
 
         // Welcome
-        "welcome.title": "Välkommen till TunePresence",
-        "welcome.subtitle": "Dela det du lyssnar på i Apple Music på din Discord-profil — automatiskt.",
-        "welcome.feature1.title": "Bor i din menyrad",
-        "welcome.feature1.body": "Ingen Dock-ikon, inget rörigt skrivbord. Startar med din Mac om du vill.",
-        "welcome.feature2.title": "Riktiga albumomslag",
-        "welcome.feature2.body": "Visar omslag, titel, artist och förlopp i realtid.",
-        "welcome.feature3.title": "Privat från grunden",
-        "welcome.feature3.body": "Endast låten som spelas skickas till din lokala Discord-klient.",
         "welcome.permission.title": "Tillåt åtkomst till Apple Music",
         "welcome.permission.body": "macOS kommer att fråga om automationsåtkomst. TunePresence behöver den för att läsa den aktuella låten och styra uppspelningen.",
         "welcome.permission.button": "Bevilja åtkomst",
@@ -714,14 +743,13 @@ enum SwedishStrings {
         "welcome.note": "Discord-skrivbordsappen måste vara igång för att din status ska visas.",
         "welcome.launchAtLogin": "Öppna TunePresence automatiskt när jag loggar in",
         "welcome.start": "Kom igång",
-        "welcome.skip": "Fortsätt utan åtkomst",
     ]
 }
 
 enum TurkishStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Discord profilinizde Apple Music",
+        "app.tagline": "Müziğin Discord’da",
         "header.connected": "Bağlandı",
         "header.connecting": "Bağlanıyor…",
         "header.waiting": "Discord bekleniyor",
@@ -731,7 +759,18 @@ enum TurkishStrings {
 
         // Popover
         "popover.notPlaying": "Çalan bir şey yok",
-        "popover.notPlayingHint": "Apple Music'te bir şey çalın; Discord profilinizde görünsün.",
+        "popover.notPlayingHint": "Etkin bir oynatıcıda müzik başlat.",
+        "sharing.enabled": "Discord’da paylaş",
+        "sharing.private": "Paylaşım duraklatıldı",
+        "sharing.ready": "Müzik bekleniyor",
+        "popover.copyTrack": "Şarkı ve sanatçıyı kopyala",
+        "popover.copyLink": "Şarkı bağlantısını kopyala",
+        "popover.more": "Diğer işlemler",
+        "popover.chooseSources": "Müzik kaynaklarını seç",
+        "popover.openPlayer": "Oynatıcı aç",
+        "popover.progress": "Çalma konumu",
+        "settings.preview": "Önizleme",
+        "settings.sources.guide": "Uzantı kılavuzu",
         "popover.openMusic": "Apple Music'i Aç",
         "popover.listen": "Apple Music'te Dinle",
         "popover.showing": "Discord'da gösteriliyor",
@@ -830,6 +869,11 @@ enum TurkishStrings {
 
         // General
         "settings.section.general": "Genel",
+        "settings.apply": "Uygula",
+        "settings.clientID.invalid": "Uygulama kimliğini yalnızca rakamlarla gir.",
+        "settings.shortcuts": "Oynatıcı kısayolları",
+        "settings.spaceKey": "Boşluk",
+        "settings.refresh.footnote": "Müzik çalmıyorken veya oynatıcı gizliyken uygulama daha seyrek kontrol eder.",
         "settings.menuBar": "Menü çubuğu simgesi",
         "settings.menubar.always": "Her zaman göster",
         "settings.menubar.whilePlaying": "Yalnızca çalarken",
@@ -875,14 +919,6 @@ enum TurkishStrings {
         "settings.update.availableBadge": "Güncelleme mevcut: %@",
 
         // Welcome
-        "welcome.title": "TunePresence'a Hoş Geldiniz",
-        "welcome.subtitle": "Apple Music'te dinlediklerinizi Discord profilinizde otomatik olarak paylaşın.",
-        "welcome.feature1.title": "Menü çubuğunuzda yaşar",
-        "welcome.feature1.body": "Dock simgesi yok, karmaşa yok. İsterseniz Mac'inizle birlikte başlar.",
-        "welcome.feature2.title": "Gerçek albüm kapakları",
-        "welcome.feature2.body": "Kapağı, başlığı, sanatçıyı ve canlı ilerlemeyi gösterir.",
-        "welcome.feature3.title": "Tasarımı gereği gizli",
-        "welcome.feature3.body": "Yalnızca çalan parça yerel Discord istemcinize gönderilir.",
         "welcome.permission.title": "Apple Music'e erişime izin verin",
         "welcome.permission.body": "macOS Otomasyon erişimi isteyecek. TunePresence'ın geçerli parçayı okuması ve çalmayı denetlemesi için buna ihtiyacı var.",
         "welcome.permission.button": "Erişim ver",
@@ -893,14 +929,13 @@ enum TurkishStrings {
         "welcome.note": "Durumunuzun görünmesi için Discord masaüstü uygulaması açık olmalıdır.",
         "welcome.launchAtLogin": "Oturum açtığımda TunePresence'ı otomatik olarak aç",
         "welcome.start": "Başlayın",
-        "welcome.skip": "Erişim olmadan devam et",
     ]
 }
 
 enum ArabicStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "Apple Music على ملفك الشخصي في Discord",
+        "app.tagline": "موسيقاك على Discord",
         "header.connected": "متصل",
         "header.connecting": "جارٍ الاتصال…",
         "header.waiting": "بانتظار Discord",
@@ -910,7 +945,18 @@ enum ArabicStrings {
 
         // Popover
         "popover.notPlaying": "لا يوجد شيء قيد التشغيل",
-        "popover.notPlayingHint": "شغّل أغنية في Apple Music وستظهر على ملفك الشخصي في Discord.",
+        "popover.notPlayingHint": "شغّل الموسيقى في أحد المشغّلات المفعّلة.",
+        "sharing.enabled": "المشاركة على Discord",
+        "sharing.private": "المشاركة متوقفة مؤقتًا",
+        "sharing.ready": "بانتظار التشغيل",
+        "popover.copyTrack": "نسخ اسم الأغنية والفنان",
+        "popover.copyLink": "نسخ رابط الأغنية",
+        "popover.more": "إجراءات أخرى",
+        "popover.chooseSources": "اختيار مصادر الموسيقى",
+        "popover.openPlayer": "فتح مشغّل",
+        "popover.progress": "موضع التشغيل",
+        "settings.preview": "معاينة",
+        "settings.sources.guide": "دليل الإضافة",
         "popover.openMusic": "فتح Apple Music",
         "popover.listen": "الاستماع على Apple Music",
         "popover.showing": "يظهر على Discord",
@@ -1009,6 +1055,11 @@ enum ArabicStrings {
 
         // General
         "settings.section.general": "عام",
+        "settings.apply": "تطبيق",
+        "settings.clientID.invalid": "أدخل معرّف التطبيق بالأرقام فقط.",
+        "settings.shortcuts": "اختصارات المشغّل",
+        "settings.spaceKey": "مسافة",
+        "settings.refresh.footnote": "يتحقق التطبيق بوتيرة أقل عند توقف تشغيل الموسيقى أو إخفاء المشغّل.",
         "settings.menuBar": "أيقونة شريط القوائم",
         "settings.menubar.always": "إظهار دائمًا",
         "settings.menubar.whilePlaying": "أثناء التشغيل فقط",
@@ -1054,14 +1105,6 @@ enum ArabicStrings {
         "settings.update.availableBadge": "يتوفر تحديث: %@",
 
         // Welcome
-        "welcome.title": "مرحبًا بك في TunePresence",
-        "welcome.subtitle": "شارك ما تستمع إليه في Apple Music على ملفك الشخصي في Discord — تلقائيًا.",
-        "welcome.feature1.title": "يقيم في شريط القوائم",
-        "welcome.feature1.body": "بلا أيقونة في Dock وبلا فوضى. يبدأ مع جهاز Mac إذا أردت.",
-        "welcome.feature2.title": "أغلفة ألبومات حقيقية",
-        "welcome.feature2.body": "يعرض الغلاف والعنوان والفنان وتقدم التشغيل المباشر.",
-        "welcome.feature3.title": "خصوصية من الأساس",
-        "welcome.feature3.body": "لا يُرسل إلى عميل Discord المحلي سوى المقطع الذي يتم تشغيله.",
         "welcome.permission.title": "السماح بالوصول إلى Apple Music",
         "welcome.permission.body": "سيطلب macOS صلاحية الأتمتة. يحتاجها TunePresence لقراءة المقطع الحالي والتحكم في التشغيل.",
         "welcome.permission.button": "منح الوصول",
@@ -1072,14 +1115,13 @@ enum ArabicStrings {
         "welcome.note": "يجب أن يكون تطبيق Discord لسطح المكتب قيد التشغيل لعرض حالتك.",
         "welcome.launchAtLogin": "فتح TunePresence تلقائيًا عند تسجيل الدخول",
         "welcome.start": "ابدأ الآن",
-        "welcome.skip": "المتابعة بدون وصول",
     ]
 }
 
 enum HindiStrings {
     static let strings: [String: String] = [
         // App / header
-        "app.tagline": "आपकी Discord प्रोफ़ाइल पर Apple Music",
+        "app.tagline": "Discord पर आपका संगीत",
         "header.connected": "कनेक्टेड",
         "header.connecting": "कनेक्ट हो रहा है…",
         "header.waiting": "Discord की प्रतीक्षा",
@@ -1089,7 +1131,18 @@ enum HindiStrings {
 
         // Popover
         "popover.notPlaying": "कुछ नहीं चल रहा",
-        "popover.notPlayingHint": "Apple Music में कुछ चलाएँ, वह आपकी Discord प्रोफ़ाइल पर दिखाई देगा।",
+        "popover.notPlayingHint": "चालू किए गए प्लेयर में संगीत चलाएँ।",
+        "sharing.enabled": "Discord पर साझा करें",
+        "sharing.private": "साझा करना रुका हुआ है",
+        "sharing.ready": "संगीत चलने का इंतज़ार है",
+        "popover.copyTrack": "गीत और कलाकार का नाम कॉपी करें",
+        "popover.copyLink": "गीत का लिंक कॉपी करें",
+        "popover.more": "अन्य कार्रवाइयाँ",
+        "popover.chooseSources": "संगीत के स्रोत चुनें",
+        "popover.openPlayer": "प्लेयर खोलें",
+        "popover.progress": "प्लेबैक की स्थिति",
+        "settings.preview": "पूर्वावलोकन",
+        "settings.sources.guide": "एक्सटेंशन गाइड",
         "popover.openMusic": "Apple Music खोलें",
         "popover.listen": "Apple Music पर सुनें",
         "popover.showing": "Discord पर दिख रहा है",
@@ -1188,6 +1241,11 @@ enum HindiStrings {
 
         // General
         "settings.section.general": "सामान्य",
+        "settings.apply": "लागू करें",
+        "settings.clientID.invalid": "ऐप्लिकेशन आईडी में सिर्फ़ अंक दर्ज करें।",
+        "settings.shortcuts": "प्लेयर शॉर्टकट",
+        "settings.spaceKey": "स्पेस",
+        "settings.refresh.footnote": "संगीत न चलने पर या प्लेयर छिपने पर ऐप कम बार जाँचता है।",
         "settings.menuBar": "मेन्यू बार आइकन",
         "settings.menubar.always": "हमेशा दिखाएँ",
         "settings.menubar.whilePlaying": "केवल चलने के दौरान",
@@ -1233,14 +1291,6 @@ enum HindiStrings {
         "settings.update.availableBadge": "अपडेट उपलब्ध: %@",
 
         // Welcome
-        "welcome.title": "TunePresence में आपका स्वागत है",
-        "welcome.subtitle": "Apple Music में आप जो सुन रहे हैं, उसे अपनी Discord प्रोफ़ाइल पर साझा करें — अपने आप।",
-        "welcome.feature1.title": "आपके मेन्यू बार में",
-        "welcome.feature1.body": "न Dock आइकन, न भीड़भाड़। चाहें तो Mac के साथ शुरू होता है।",
-        "welcome.feature2.title": "असली एल्बम आर्टवर्क",
-        "welcome.feature2.body": "कवर, शीर्षक, कलाकार और लाइव प्रगति दिखाता है।",
-        "welcome.feature3.title": "डिज़ाइन से ही निजी",
-        "welcome.feature3.body": "केवल चल रहे ट्रैक की जानकारी आपके स्थानीय Discord क्लाइंट को भेजी जाती है।",
         "welcome.permission.title": "Apple Music तक पहुँच की अनुमति दें",
         "welcome.permission.body": "macOS ऑटोमेशन पहुँच माँगेगा। मौजूदा ट्रैक पढ़ने और प्लेबैक नियंत्रित करने के लिए TunePresence को इसकी आवश्यकता है।",
         "welcome.permission.button": "पहुँच दें",
@@ -1251,6 +1301,5 @@ enum HindiStrings {
         "welcome.note": "स्थिति दिखाने के लिए Discord डेस्कटॉप ऐप चल रहा होना चाहिए।",
         "welcome.launchAtLogin": "लॉग इन करने पर TunePresence अपने आप खोलें",
         "welcome.start": "शुरू करें",
-        "welcome.skip": "पहुँच के बिना जारी रखें",
     ]
 }

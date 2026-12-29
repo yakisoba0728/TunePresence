@@ -8,6 +8,8 @@ Optional browser extension for [TunePresence](../README.md). It reports what is 
 
 ## Install
 
+Download [TunePresence-Connector.tar.gz](https://github.com/yakisoba0728/TunePresence/releases/latest/download/TunePresence-Connector.tar.gz) from the latest release and extract its `extension/` folder to a permanent location. You can also use this folder from a local checkout. To update, replace the files in that location, reload the extension and refresh the music tabs. Homebrew updates the Mac app separately.
+
 1. Start TunePresence and open **Settings → Sources**. The **Browser extension** card should read *Listening on 127.0.0.1:47391*. Make sure the matching toggles under **Music Sources** are on: **YouTube Music**, **Spotify**, **Tidal**.
 2. Open your browser's extensions page: `chrome://extensions`, `edge://extensions`, `brave://extensions` or `arc://extensions`.
 3. Turn on **Developer mode**.
@@ -15,7 +17,7 @@ Optional browser extension for [TunePresence](../README.md). It reports what is 
 5. Open <https://music.youtube.com>, <https://open.spotify.com> or <https://listen.tidal.com> and press play. Tabs that were already open before the extension was loaded must be reloaded once. (After reloading or updating the extension, reload the music tab as well.)
 6. Back in TunePresence, **Settings → Sources → Browser extension** switches to *Connected: YouTube Music* (or *Spotify* / *Tidal*) as soon as the first update arrives.
 
-TunePresence polls the bridge continuously, so nothing else needs to be configured. Updates stop being sent as soon as the tab is closed, the track ends, or playback is cleared.
+The app listens for local player updates automatically. Updates stop being sent as soon as the tab is closed, the track ends, or playback is cleared.
 
 ## Supported sites
 
@@ -28,10 +30,10 @@ TunePresence polls the bridge continuously, so nothing else needs to be configur
 - **Title, artist, album, artwork:** `navigator.mediaSession.metadata` (largest `https` artwork). Missing fields are filled in from the site's DOM.
 - **State:** an actively playing `<video>`/`<audio>` element means `playing`; otherwise `navigator.mediaSession.playbackState` (`playing` / `paused`). If `playbackState` is `none` or was never set, a media element that still sits mid-track or the site's own play/pause button can indicate `paused`; when nothing indicates a loaded track, the tab reports nothing. Once a site has reported `playing` or `paused` through `playbackState`, a later `none` is taken at its word: playback stopped.
 - **Position and duration:** `currentTime` and `duration` of the active media element (`duration` is omitted for live streams). `timestamp` is the millisecond time at which the position was read, so the app can extrapolate the progress bar.
-- **Page URL and track ID:** YouTube Music sends the full watch URL and uses the `v` video id as track ID. Spotify and Tidal send `origin + pathname` (no query/hash) and use `/track/<id>` when the page is a track page; on album, playlist or artist pages, where the pathname is the same for every song, the track ID falls back to `title|artist|album`.
-- **Heartbeat:** an update is sent immediately when anything changes (track, play/pause, seek) and at least every 2 seconds otherwise while a track is loaded (playing or paused). Identical payloads are never repeated within 1.5 seconds. The app treats a playing update as stale after 6 seconds and a paused one after 3 minutes.
-- **Clearing:** when nothing is loaded, the media is emptied, or the tab fires `pagehide` / `beforeunload`, the extension asks the app to clear its presence (`{ "source": …, "title": "", "state": "stopped" }`).
-- **Several tabs:** the tab that is playing owns the presence. Idle tabs and tabs that are only paused never clear or steal a playing tab's status; another tab takes over when it starts playing while the owner is paused, or when the owner has been silent for more than 5 seconds.
+- **Page URL and track ID.** YouTube Music sends the full watch URL and uses the `v` video id as track ID. Spotify and Tidal send `origin + pathname` without query or hash. Their track ID always uses `title|artist|album` because autoplay can advance independently of the page URL.
+- **Heartbeat and resource use.** Media events trigger an immediate read, even when a player has just created a new media element. An unchanged track sends a heartbeat every 2 seconds during playback and every 8 seconds when paused. The app expires playing updates after 6 seconds and paused updates after 3 minutes. A fallback check runs every 4 seconds for paused or idle players, slowing to every 12 seconds in hidden idle tabs. Complete Media Session metadata skips the player-bar DOM queries.
+- **Clearing.** When playback clears or the tab fires `pagehide`, the extension reports `{ "source": …, "title": "", "state": "stopped" }` once. Polling stops on `pagehide` and resumes immediately if the browser restores the tab.
+- **Several tabs.** The playing tab owns the presence. A new playing tab can replace a paused owner immediately. A silent owner expires after 5 seconds if playing or 15 seconds if paused. Closing another tab leaves the owner alone.
 
 The content script never touches playback and never installs Media Session action handlers, so the site's own controls and media keys keep working normally.
 
@@ -122,6 +124,10 @@ The extension reads the currently playing track on the three supported music sit
 | `background.js` | Service worker; forwards updates to `127.0.0.1:47391`, answers `tp-ping`, stores debug status |
 | `README.md` | This file |
 | `PRIVACY.md` | Short privacy statement |
+
+## Development
+
+Run `node --test Tests/ExtensionTests/*.test.js` from the repository root. The tests use a simulated clock, isolated scripts and mock player events. They do not require a browser, TunePresence or a network connection.
 
 ## License
 

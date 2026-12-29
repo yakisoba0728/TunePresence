@@ -1,123 +1,173 @@
 import AppKit
+import ImageIO
 import Observation
-import os
 import TunePresenceCore
 
-/// Loads and caches album artwork for the UI: first from Music.app itself (the exact cover,
-/// including local files), then falling back to the catalog artwork URL used for Discord.
+/// UI-only cover cache. Hidden panels do not schedule downloads or retries.
 @MainActor
 @Observable
 final class ArtworkStore {
     private let music: MusicControlling
-    private(set) var images: [String: NSImage] = [:]
-    /// Tiny downscaled copies of the artwork used as smooth ambient backdrops.
-    private(set) var backdrops: [String: NSImage] = [:]
-    /// Accent colours sampled from each cover, used to tint the panel's controls.
-    private(set) var palettes: [String: AccentPalette] = [:]
+    private let download: @Sendable (String) async -> Data?
+    private let retryDelay: Duration
 
-    @ObservationIgnored private var localTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var remoteTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var localAttempted: Set<String> = []
-    @ObservationIgnored private var remoteAttempted: Set<String> = []
-    @ObservationIgnored private var order: [String] = []
-    @ObservationIgnored private let logger = Logger(subsystem: "dev.tunepresence.app", category: "artwork")
-    private let maxCachedImages = 16
+    struct Cover {
+        // Keep the decoded pixels independent of the current screen scale.
+        let image: CGImage
+        let backdrop: NSImage?
+        let palette: AccentPalette
+    }
 
-    init(music: MusicControlling) {
+    private(set) var covers = [String: Cover]()
+    @ObservationIgnored private var order = [String]()
+    @ObservationIgnored private var activeKey: String?
+    @ObservationIgnored private var fallbackURL: String?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var retrying = false
+    @ObservationIgnored var allowNetwork: Bool {
+        didSet {
+            if oldValue != allowNetwork { suspend() }
+        }
+    }
+    static let capacity = 4
+    nonisolated static let pixelLimit = 512
+
+    init(
+        music: MusicControlling, allowNetwork: Bool = true,
+        retryDelay: Duration = .seconds(30),
+        download: @escaping @Sendable (String) async -> Data? = {
+            await SafeImageDownloader.data(from: $0, maxBytes: 8 * 1024 * 1024, timeout: 8)
+        }
+    ) {
         self.music = music
+        self.allowNetwork = allowNetwork
+        self.retryDelay = retryDelay
+        self.download = download
     }
 
-    func image(for snapshot: NowPlaying?) -> NSImage? {
-        guard let snapshot else { return nil }
-        return images[snapshot.trackKey]
+    func image(for snapshot: NowPlaying?) -> CGImage? {
+        snapshot.flatMap { covers[$0.trackKey]?.image }
     }
 
-    /// Pre-blurred (heavily downscaled) artwork for the popover background.
     func backdrop(for snapshot: NowPlaying?) -> NSImage? {
-        guard let snapshot else { return nil }
-        return backdrops[snapshot.trackKey]
+        snapshot.flatMap { covers[$0.trackKey]?.backdrop }
     }
 
-    /// Accent palette for the snapshot's cover, or the app's default palette when no cover is loaded yet.
     func palette(for snapshot: NowPlaying?) -> AccentPalette {
-        guard let snapshot, let palette = palettes[snapshot.trackKey] else { return .fallback }
-        return palette
+        snapshot.flatMap { covers[$0.trackKey]?.palette } ?? .fallback
     }
 
-    /// Starts loading artwork for the snapshot if it is not cached yet.
-    /// Tries Music.app's own artwork first and falls back to `remoteURL` (the catalog cover).
+    /// Prefer the player's artwork. A late catalog result can complete an earlier miss.
     func load(for snapshot: NowPlaying?, remoteURL: String? = nil) {
-        guard let snapshot, snapshot.state != .stopped else { return }
+        guard let snapshot, snapshot.state != .stopped else { suspend(); return }
         let key = snapshot.trackKey
-        guard images[key] == nil else { return }
-
-        if !localAttempted.contains(key) {
-            localAttempted.insert(key)
-            localTasks[key] = Task { [weak self] in
-                let data = await self?.music.fetchArtworkData(for: snapshot.trackKey)
-                guard let self else { return }
-                self.localTasks[key] = nil
-                if let data, let image = NSImage(data: data), Self.isUsable(image) {
-                    self.logger.info("Artwork source: source app (\(data.count, privacy: .public) bytes)")
-                    self.store(image, for: key)
+        if activeKey != key {
+            suspend()
+            activeKey = key
+        }
+        if covers[key] != nil {
+            if order.last != key {
+                order.removeAll { $0 == key }
+                order.append(key)
+            }
+            return
+        }
+        if allowNetwork, let remoteURL, remoteURL != fallbackURL {
+            fallbackURL = remoteURL
+            if retrying {
+                task?.cancel()
+                task = nil
+                retrying = false
+            }
+        }
+        guard task == nil else { return }
+        let network = allowNetwork
+        task = Task { [weak self, music, download, retryDelay] in
+            // One bounded retry handles a transient failure without a recurring timer.
+            for attempt in 0...1 {
+                guard !Task.isCancelled else { return }
+                let data: Data?
+                if network {
+                    data = await music.fetchArtworkData(for: key)
                 } else {
-                    self.logger.info("Source artwork unavailable; using catalog artwork")
-                    self.loadRemote(for: key, urlString: remoteURL)
+                    data = await music.fetchLocalArtworkData(for: key)
+                }
+                guard !Task.isCancelled else { return }
+                var result = await Self.thumbnail(data)
+                guard !Task.isCancelled else { return }
+                let url = self?.fallbackURL
+                if result == nil, network, let url {
+                    result = await Self.thumbnail(await download(url))
+                }
+                guard !Task.isCancelled, self?.activeKey == key else { return }
+                if let result {
+                    self?.store(result, for: key)
+                    break
+                }
+                if attempt == 0, self?.fallbackURL == url {
+                    self?.retrying = true
+                    do { try await Task.sleep(for: retryDelay) } catch { return }
+                    self?.retrying = false
                 }
             }
-        } else if remoteTasks[key] == nil, !remoteAttempted.contains(key) {
-            loadRemote(for: key, urlString: remoteURL)
+            guard !Task.isCancelled else { return }
+            self?.task = nil
         }
     }
 
-    private func loadRemote(for key: String, urlString: String?) {
-        guard images[key] == nil, remoteTasks[key] == nil, !remoteAttempted.contains(key) else { return }
-        guard let urlString, let url = URL(string: urlString), url.scheme?.lowercased() == "https" else { return }
-        remoteAttempted.insert(key)
-        remoteTasks[key] = Task { [weak self] in
-            let image = await Self.downloadImage(from: url)
-            guard let self else { return }
-            self.remoteTasks[key] = nil
-            if let image {
-                self.logger.info("Artwork source: catalog URL")
-                self.store(image, for: key)
-            } else {
-                self.logger.error("Artwork download failed")
-            }
-        }
-    }
-
-    private static func downloadImage(from url: URL) async -> NSImage? {
-        guard let data = await SafeImageDownloader.data(from: url.absoluteString, maxBytes: 8 * 1024 * 1024, timeout: 8),
-              let image = NSImage(data: data), isUsable(image) else { return nil }
+    /// Decode a display-sized first frame off the main actor instead of retaining full-size covers.
+    nonisolated private static func thumbnail(_ data: Data?) async -> CGImage? {
+        guard !Task.isCancelled, let data, !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixelLimit,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              image.width > 1, image.height > 1 else { return nil }
         return image
     }
 
-    private static func isUsable(_ image: NSImage) -> Bool {
-        image.isValid && image.size.width > 1 && image.size.height > 1
+    private func store(_ frame: CGImage, for key: String) {
+        let derived = Self.makeBackdrop(from: frame)
+        covers[key] = Cover(image: frame, backdrop: derived?.backdrop, palette: derived?.palette ?? .fallback)
+        order.append(key)
+        while order.count > Self.capacity { covers[order.removeFirst()] = nil }
     }
 
-    private func store(_ image: NSImage, for key: String) {
-        images[key] = image
-        if let derived = Self.makeBackdrop(from: image) {
-            backdrops[key] = derived.backdrop
-            palettes[key] = derived.palette
+    func suspend() {
+        task?.cancel()
+        task = nil
+        retrying = false
+        activeKey = nil
+        fallbackURL = nil
+    }
+
+    /// Keep at most the cover that can be reused when the last hidden panel reopens.
+    func hidePlayer(keeping snapshot: NowPlaying?) {
+        suspend()
+        guard let key = snapshot?.trackKey, let current = covers[key] else {
+            covers.removeAll()
+            order.removeAll()
+            return
         }
-        order.removeAll { $0 == key }
-        order.append(key)
-        while order.count > maxCachedImages {
-            let evicted = order.removeFirst()
-            images[evicted] = nil
-            backdrops[evicted] = nil
-            palettes[evicted] = nil
-            localAttempted.remove(evicted)
-            remoteAttempted.remove(evicted)
-        }
+        guard covers.count > 1 else { return }
+        covers = [key: current]
+        order = [key]
+    }
+
+    func clear() {
+        suspend()
+        covers.removeAll()
+        order.removeAll()
     }
 
     /// Downscales the artwork to a 20x20 bitmap: upscaled again it becomes a smooth colour wash,
     /// and its pixels are sampled to derive the panel's accent colours.
-    private static func makeBackdrop(from image: NSImage) -> (backdrop: NSImage, palette: AccentPalette)? {
+    private static func makeBackdrop(from image: CGImage) -> (backdrop: NSImage, palette: AccentPalette)? {
         let side = 20
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -131,13 +181,9 @@ final class ArtworkStore {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        if let context = NSGraphicsContext(bitmapImageRep: rep) {
-            NSGraphicsContext.current = context
-            context.imageInterpolation = .high
-            image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
-        }
-        NSGraphicsContext.restoreGraphicsState()
+        guard let context = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         let small = NSImage(size: NSSize(width: side, height: side))
         small.addRepresentation(rep)
         return (small, palette(from: rep))
@@ -192,18 +238,5 @@ final class ArtworkStore {
             alpha: 1
         )
         return AccentPalette(primary: primary, secondary: secondary)
-    }
-
-    func clear() {
-        localTasks.values.forEach { $0.cancel() }
-        remoteTasks.values.forEach { $0.cancel() }
-        localTasks.removeAll()
-        remoteTasks.removeAll()
-        localAttempted.removeAll()
-        remoteAttempted.removeAll()
-        images.removeAll()
-        backdrops.removeAll()
-        palettes.removeAll()
-        order.removeAll()
     }
 }

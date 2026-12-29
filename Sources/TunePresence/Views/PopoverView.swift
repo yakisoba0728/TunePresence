@@ -3,661 +3,486 @@ import SwiftUI
 import TunePresenceCore
 import TunePresenceL10n
 
-/// The main panel: shown in the menu bar popover and in the standalone window.
+/// Shared by the menu bar panel and the standalone player. The observer stays
+/// mounted even when the panel is covered, while the entire live player sleeps.
 struct PopoverView: View {
+    @Environment(AppModel.self) private var model
+    @State private var hostID = UUID()
+    @State private var visible: Bool?
+    @State private var height: CGFloat = 510
+
+    var topInset: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            // Keep the initial layout available for sizing and offscreen snapshots.
+            if visible == false {
+                Color.clear.frame(height: height)
+            } else {
+                PlayerPanel(topInset: topInset, active: visible == true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            }
+        }
+        .frame(width: 364)
+        .background {
+            WindowVisibility { isVisible in
+                visible = isVisible
+                model.setPanelVisible(isVisible, id: hostID)
+            }
+            .allowsHitTesting(false)
+        }
+        .onDisappear { model.setPanelVisible(false, id: hostID) }
+    }
+}
+
+private struct PlayerPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
     @Environment(\.colorScheme) private var colorScheme
+    @State private var copiedAt: Date?
 
-    /// Extra top padding used when the panel is hosted in a regular window (clears the traffic lights).
-    var topInset: CGFloat = 0
+    let topInset: CGFloat
+    let active: Bool
 
-    private var l10n: L10n { model.l10n }
     private var controller: PresenceController { model.controller }
-
+    private var l10n: L10n { model.l10n }
     private var snapshot: NowPlaying? {
-        guard let np = controller.nowPlaying, np.state != .stopped else { return nil }
-        return np
-    }
-
-    private var accent: AccentPalette {
-        model.artworkStore.palette(for: snapshot)
+        guard let item = controller.nowPlaying, item.state != .stopped else { return nil }
+        return item
     }
 
     var body: some View {
+        let item = snapshot
+        let palette = model.artworkStore.palette(for: item)
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 18)
-                .padding(.top, 14 + topInset)
+            header(item)
+                .padding(.horizontal, 17)
+                .padding(.top, topInset + 11)
                 .padding(.bottom, 12)
 
-            Group {
-                if let snapshot {
-                    playingContent(snapshot)
-                } else {
-                    emptyContent
-                }
+            if let item {
+                playingContent(item, palette: palette)
+            } else {
+                EmptyPlayer { showSettings(.sources) }
             }
-            .padding(.horizontal, 18)
 
-            footer
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
-                .background(alignment: .top) {
-                    LinearGradient(
-                        colors: [.primary.opacity(0.10), .primary.opacity(0.02)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 1)
-                }
+            Divider().padding(.top, 16)
+            SharingRow()
+                .padding(.horizontal, 21)
+                .padding(.vertical, 13)
+                .background(.primary.opacity(0.022))
         }
-        .frame(width: 364)
-        .background(
-            PopoverBackground(
-                backdrop: model.artworkStore.backdrop(for: snapshot),
-                accent: accent
-            )
-            .ignoresSafeArea()
-        )
+        .background {
+            PlayerBackground(backdrop: model.artworkStore.backdrop(for: item), palette: palette)
+                .ignoresSafeArea()
+        }
         .localizedLayoutDirection(l10n)
-        .task(id: snapshot?.trackKey) {
-            model.artworkStore.load(for: snapshot, remoteURL: controller.artworkURL)
+        .task(id: active ? item?.trackKey : nil) {
+            guard active else { return }
+            model.artworkStore.load(for: item, remoteURL: model.settings.sharingEnabled ? controller.artworkURL : nil)
         }
-        .onAppear { model.isPanelVisible = true }
-        .onDisappear { model.isPanelVisible = false }
+        .task(id: copiedAt) {
+            guard copiedAt != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copiedAt = nil }
+        }
     }
 
     // MARK: Header
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            AppMark(size: 23)
-            Text("TunePresence")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.9))
-            Spacer()
-            ConnectionPill(state: controller.connection, l10n: l10n)
-                .help(connectionHelp)
-            HoverIconButton(
-                systemName: "gearshape.fill",
-                size: 12.5,
-                frameSize: 28,
-                help: l10n.t("popover.settings")
-            ) {
-                NSApp.activate(ignoringOtherApps: true)
-                openSettings()
+    private func header(_ item: NowPlaying?) -> some View {
+        HStack(spacing: 6) {
+            if let item {
+                source(item)
+                if item.source == .appleMusic, !availableDevices.isEmpty {
+                    airPlayMenu
+                }
+            } else {
+                AppMark(size: 21)
+                Text("TunePresence").font(.system(size: 13, weight: .semibold))
             }
+
+            Spacer(minLength: 3)
+            if copiedAt != nil {
+                Label(l10n.t("settings.update.copied"), systemImage: "checkmark")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HoverIconButton(systemName: "gearshape", size: 15, help: l10n.t("popover.settings")) {
+                showSettings()
+            }
+            .keyboardShortcut(",", modifiers: .command)
             .overlay(alignment: .topTrailing) {
                 if model.updateAvailable {
-                    Circle()
-                        .fill(Theme.green)
+                    Circle().fill(Theme.green)
                         .frame(width: 7, height: 7)
-                        .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2))
-                        .offset(x: -3, y: 3)
-                        .help(updateBadgeHelp)
+                        .offset(x: -2, y: 1)
+                        .allowsHitTesting(false)
                 }
             }
+            actions(item)
         }
     }
 
-    private var updateBadgeHelp: String {
-        if case .available(let release) = model.updateState {
-            return String(format: l10n.t("settings.update.availableBadge"), release.version)
+    @ViewBuilder private func source(_ item: NowPlaying) -> some View {
+        let name = sourceName(item)
+        let destination = sourceURL(item) ?? (item.source == .appleMusic ? catalogURL : nil)
+        let label = HStack(spacing: 6) {
+            Image(systemName: item.source.symbolName).font(.system(size: 13, weight: .semibold))
+            Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if destination != nil {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
         }
-        return ""
+        if let destination {
+            Link(destination: destination) { label }
+                .buttonStyle(.plain)
+                .help(String(format: l10n.t("popover.openIn"), name))
+                .accessibilityLabel(String(format: l10n.t("popover.openIn"), name))
+        } else {
+            label.accessibilityElement(children: .combine)
+        }
     }
 
-    private var connectionHelp: String {
-        switch controller.connection {
-        case .connected(let user):
-            if let user { return "Discord: \(user.displayName)" }
-            return "Discord"
-        case .failed(let message):
-            return message
-        default:
-            return controller.lastError ?? ""
-        }
+    private var catalogURL: URL? {
+        guard model.settings.sharingEnabled, let link = controller.trackLink,
+              link.scheme?.lowercased() == "https" else { return nil }
+        return link
     }
 
-    // MARK: Playing
+    private func sourceURL(_ item: NowPlaying) -> URL? {
+        guard let url = item.sourceURL.flatMap(URL.init(string:)),
+              url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
 
-    private func playingContent(_ np: NowPlaying) -> some View {
-        let palette = accent
-        return VStack(spacing: 0) {
-            artwork(np, palette: palette)
+    private func sourceName(_ item: NowPlaying) -> String {
+        if let name = item.sourceName, !name.isEmpty { return name }
+        return l10n.t("source.\(item.source.rawValue)")
+    }
 
-            VStack(spacing: 3) {
-                Text(np.title)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(np.artist.isEmpty ? " " : np.artist)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(palette.textColor(for: colorScheme))
-                    .lineLimit(1)
-                if !np.album.isEmpty {
-                    Text(np.album)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+    private func actions(_ item: NowPlaying?) -> some View {
+        Menu {
+            if let item {
+                Button {
+                    copy([item.title, item.artist].filter { !$0.isEmpty }.joined(separator: " — "))
+                } label: {
+                    Label(l10n.t("popover.copyTrack"), systemImage: "doc.on.doc")
                 }
-                HStack(spacing: 6) {
-                    chip(icon: np.source.symbolName, text: sourceLabel(np))
-                    if np.source == .appleMusic, !selectableAirPlayDevices.isEmpty {
-                        airPlayMenu
+                if let link = sourceURL(item) ?? catalogURL {
+                    Button {
+                        copy(link.absoluteString)
+                    } label: {
+                        Label(l10n.t("popover.copyLink"), systemImage: "link")
                     }
                 }
-                .padding(.top, 5)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
-
-            let controllable = controller.canControlPlayback && np.isControllable
-            if controller.options.showProgress && np.duration > 0 {
-                ProgressSection(snapshot: np, accent: palette, onSeek: controllable ? { fraction in
-                    Task { await model.seek(toFraction: fraction) }
-                } : nil)
-                .padding(.top, 12)
+                if let link = catalogURL {
+                    Link(destination: link) {
+                        Label(l10n.t("popover.listen"), systemImage: "arrow.up.right")
+                    }
+                }
+                Divider()
             }
 
-            if controllable {
-                transportControls(np, palette: palette)
-                    .padding(.top, 12)
+            Button { showSettings(.sources) } label: {
+                Label(l10n.t("popover.chooseSources"), systemImage: "hifispeaker.2")
             }
-
-            if let link = controller.trackLink {
-                linkButton(title: l10n.t("popover.listen"), url: link)
-                    .padding(.top, 13)
-            } else if let sourceURL = np.sourceURL.flatMap({ URL(string: $0) }), sourceURL.scheme?.lowercased() == "https" {
-                linkButton(title: String(format: l10n.t("popover.openIn"), sourceLabel(np)), url: sourceURL)
-                    .padding(.top, 13)
+            if case .available(let release) = model.updateState {
+                Button { showSettings(.about) } label: {
+                    Label(String(format: l10n.t("settings.update.availableBadge"), release.version),
+                          systemImage: "arrow.down.circle")
+                }
             }
+            Divider()
+            Button(action: model.quit) {
+                Label(l10n.t("popover.quit"), systemImage: "power")
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(l10n.t("popover.more"))
+        .accessibilityLabel(l10n.t("popover.more"))
     }
 
-    private var selectableAirPlayDevices: [MusicBridge.AirPlayDevice] {
+    private func showSettings(_ tab: SettingsTab? = nil) {
+        model.requestedSettingsTab = tab
+        NSApp.activate(ignoringOtherApps: true)
+        openSettings()
+    }
+
+    private func copy(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) { copiedAt = Date() }
+    }
+
+    private var availableDevices: [MusicBridge.AirPlayDevice] {
         controller.airPlayDevices.filter { $0.isAvailable && !$0.name.isEmpty }
     }
 
-    /// Output picker: lists the Mac and every available AirPlay device Music reports.
     private var airPlayMenu: some View {
-        let devices = selectableAirPlayDevices
-        let active = devices.first(where: { $0.isActive })
-        let title: String = {
-            if let active, !active.isComputer {
-                return String(format: l10n.t("popover.playingOn"), active.name)
-            }
-            return "AirPlay"
-        }()
+        let devices = availableDevices
+        let device = devices.first { $0.isActive && !$0.isComputer }
+        let title = device.map { String(format: l10n.t("popover.playingOn"), $0.name) } ?? "AirPlay"
         return Menu {
-            ForEach(devices, id: \.name) { device in
-                Toggle(isOn: Binding(
-                    get: { device.isActive },
-                    set: { _ in
-                        Task { await model.selectAirPlayDevice(named: device.isComputer ? nil : device.name) }
-                    }
-                )) {
-                    Text(device.name)
+            ForEach(devices, id: \.name) { item in
+                Button {
+                    Task { await model.selectAirPlayDevice(named: item.isComputer ? nil : item.name) }
+                } label: {
+                    if item.isActive { Label(item.name, systemImage: "checkmark") }
+                    else { Text(item.name) }
                 }
             }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "airplayaudio")
-                    .font(.system(size: 9.5, weight: .bold))
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
+                if let device {
+                    Text(device.name).lineLimit(1).truncationMode(.tail)
+                }
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(.primary.opacity(0.055)))
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 7)
+            .frame(height: 25)
+            .background(.primary.opacity(0.065), in: Capsule())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .fixedSize()
-        .help("AirPlay")
+        .frame(maxWidth: device == nil ? 40 : 115)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
-    private func sourceLabel(_ np: NowPlaying) -> String {
-        if let name = np.sourceName, !name.isEmpty { return name }
-        return l10n.t("source.\(np.source.rawValue)")
-    }
+    // MARK: The player
 
-    private func chip(icon: String, text: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9.5, weight: .bold))
-            Text(text)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(.primary.opacity(0.055)))
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
-    }
+    private func playingContent(_ item: NowPlaying, palette: AccentPalette) -> some View {
+        let controllable = controller.canControlPlayback && item.isControllable
+        return VStack(spacing: 0) {
+            cover(item, palette: palette)
 
-    private func linkButton(title: String, url: URL) -> some View {
-        Link(destination: url) {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 9.5, weight: .heavy))
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
+            VStack(spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 20, weight: .bold))
+                    .lineLimit(2)
+                    .help(item.title)
+                if !item.artist.isEmpty {
+                    Text(item.artist)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.textColor(for: colorScheme))
+                        .lineLimit(1)
+                        .help(item.artist)
+                }
+                if !item.album.isEmpty {
+                    Text(item.album)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.74))
+                        .lineLimit(1)
+                        .help(item.album)
+                }
             }
-            .foregroundStyle(.primary.opacity(0.85))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(.primary.opacity(0.06)))
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .padding(.top, 17)
+
+            if controller.options.showProgress, item.duration.isFinite, item.duration > 0 {
+                PlaybackProgress(
+                    item: item,
+                    tint: palette.primaryColor,
+                    label: l10n.t("popover.progress"),
+                    live: active && item.state == .playing,
+                    onSeek: controllable ? { fraction in
+                        Task {
+                            guard controller.nowPlaying?.trackKey == item.trackKey else { return }
+                            await model.seek(toFraction: fraction)
+                        }
+                    } : nil
+                )
+                .id(item.trackKey)
+                .padding(.top, 12)
+            }
+
+            if controllable {
+                transportControls(item)
+                    .padding(.top, 11)
+            } else if let url = sourceURL(item) {
+                Link(destination: url) {
+                    Label(String(format: l10n.t("popover.openIn"), sourceName(item)), systemImage: "arrow.up.right")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .padding(.top, 12)
+            }
         }
-        .buttonStyle(PressButtonStyle())
+        .padding(.horizontal, 24)
     }
 
-    private func artwork(_ np: NowPlaying, palette: AccentPalette) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(palette.gradient)
-            Image(systemName: "music.note")
-                .font(.system(size: 64, weight: .bold))
-                .foregroundStyle(.white.opacity(0.32))
-
-            if let image = model.artworkStore.image(for: np) {
-                Image(nsImage: image)
+    private func cover(_ item: NowPlaying, palette: AccentPalette) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack {
+            if let image = model.artworkStore.image(for: item) {
+                Image(decorative: image, scale: 2)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .transition(.opacity.animation(.easeInOut(duration: 0.35)))
-            }
-
-            if np.state == .paused {
-                Color.black.opacity(0.24)
-                    .transition(.opacity)
+            } else {
+                palette.gradient
+                Image(systemName: "music.note")
+                    .font(.system(size: 64, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
             }
         }
-        .frame(width: 256, height: 256)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(.white.opacity(colorScheme == .dark ? 0.13 : 0.32), lineWidth: 1)
-        )
+        .frame(width: 238, height: 238)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.16), radius: 12, y: 6)
+        .accessibilityHidden(true)
         .overlay(alignment: .topLeading) {
-            if np.state == .paused {
-                HStack(spacing: 4) {
-                    Image(systemName: "pause.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                    Text(l10n.t("popover.pausedBadge"))
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Color.black.opacity(0.42), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-                .padding(11)
+            if item.state == .paused {
+                Label(l10n.t("popover.pausedBadge"), systemImage: "pause.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.68), in: Capsule())
+                    .padding(11)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            EqualizerBadge(playing: np.state == .playing)
-        }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.2), radius: 20, x: 0, y: 12)
-        .shadow(color: palette.primaryColor.opacity(colorScheme == .dark ? 0.22 : 0.14), radius: 30, x: 0, y: 18)
-        .animation(.easeInOut(duration: 0.3), value: np.trackKey)
-        .animation(.easeInOut(duration: 0.2), value: np.state)
     }
 
-    private func transportControls(_ np: NowPlaying, palette: AccentPalette) -> some View {
-        HStack(spacing: 30) {
-            HoverIconButton(
-                systemName: "backward.fill",
-                size: 18,
-                frameSize: 42,
-                help: l10n.t("popover.previous")
-            ) {
+    private func transportControls(_ item: NowPlaying) -> some View {
+        let action = l10n.t(item.state == .playing ? "popover.pause" : "popover.play")
+        return HStack(spacing: 25) {
+            HoverIconButton(systemName: "backward.fill", size: 19, frameSize: 42, help: l10n.t("popover.previous")) {
                 Task { await model.previousTrack() }
             }
-
+            .keyboardShortcut(.leftArrow, modifiers: .command)
             Button {
                 Task { await model.togglePlayPause() }
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(palette.gradient)
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.white.opacity(0.28), .white.opacity(0.0)],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                    Circle()
-                        .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
-                    Image(systemName: np.state == .playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: np.state == .playing ? 0 : 2)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .frame(width: 56, height: 56)
-                .shadow(color: palette.primaryColor.opacity(0.4), radius: 12, x: 0, y: 6)
-                .contentShape(Circle())
+                Image(systemName: item.state == .playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                    .offset(x: item.state == .playing ? 0 : 1)
+                    .frame(width: 52, height: 52)
+                    .background(.primary, in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(PressButtonStyle())
-            .help(np.state == .playing ? l10n.t("popover.pause") : l10n.t("popover.play"))
-
-            HoverIconButton(
-                systemName: "forward.fill",
-                size: 18,
-                frameSize: 42,
-                help: l10n.t("popover.next")
-            ) {
+            .keyboardShortcut(.space, modifiers: [])
+            .help(action)
+            .accessibilityLabel(action)
+            HoverIconButton(systemName: "forward.fill", size: 19, frameSize: 42, help: l10n.t("popover.next")) {
                 Task { await model.nextTrack() }
             }
+            .keyboardShortcut(.rightArrow, modifiers: .command)
         }
-    }
-
-    // MARK: Empty state
-
-    private var emptyContent: some View {
-        let palette = AccentPalette.fallback
-        return VStack(spacing: 0) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.10, green: 0.10, blue: 0.17),
-                                Color(red: 0.13, green: 0.11, blue: 0.22),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                // Soft accent glow in the corner, sampled from the default palette.
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [palette.primaryColor.opacity(0.42), palette.primaryColor.opacity(0.0)],
-                            center: .center,
-                            startRadius: 0,
-                            endRadius: 150
-                        )
-                    )
-                    .frame(width: 300, height: 300)
-                    .offset(x: 92, y: 104)
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [palette.secondaryColor.opacity(0.34), palette.secondaryColor.opacity(0.0)],
-                            center: .center,
-                            startRadius: 0,
-                            endRadius: 140
-                        )
-                    )
-                    .frame(width: 280, height: 280)
-                    .offset(x: -96, y: -104)
-
-                // A quiet vinyl record illustration.
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.10), Color.white.opacity(0.035)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 178, height: 178)
-                    ForEach([148.0, 128.0, 108.0], id: \.self) { diameter in
-                        Circle()
-                            .strokeBorder(.white.opacity(0.07), lineWidth: 1)
-                            .frame(width: diameter, height: diameter)
-                    }
-                    Circle()
-                        .fill(palette.gradient)
-                        .frame(width: 74, height: 74)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(.white.opacity(0.22), lineWidth: 1)
-                        )
-                        .shadow(color: palette.primaryColor.opacity(0.45), radius: 12, y: 4)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                }
-                .rotationEffect(.degrees(-12))
-            }
-            .frame(width: 256, height: 256)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(.white.opacity(0.10), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.2), radius: 20, x: 0, y: 12)
-
-            VStack(spacing: 5) {
-                Text(l10n.t("popover.notPlaying"))
-                    .font(.system(size: 19, weight: .bold))
-                Text(controller.isMusicRunning ? l10n.t("popover.notPlayingHint") : l10n.t("popover.musicNotRunning"))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-            }
-            .padding(.top, 16)
-
-            Button {
-                model.openMusic()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 11.5, weight: .bold))
-                    Text(l10n.t("popover.openMusic"))
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background(Capsule().fill(palette.gradient))
-                .overlay(
-                    Capsule().fill(
-                        LinearGradient(colors: [.white.opacity(0.2), .clear], startPoint: .top, endPoint: .center)
-                    )
-                )
-                .shadow(color: palette.primaryColor.opacity(0.32), radius: 9, y: 4)
-            }
-            .buttonStyle(PressButtonStyle())
-            .padding(.top, 16)
-        }
-    }
-
-    // MARK: Footer
-
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Image(systemName: footerStatus.icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(footerStatus.color)
-            Text(footerStatus.text)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 8)
-            HoverIconButton(
-                systemName: "power",
-                size: 11.5,
-                frameSize: 24,
-                help: l10n.t("popover.quit")
-            ) {
-                model.quit()
-            }
-        }
-    }
-
-    private var footerStatus: (icon: String, color: Color, text: String) {
-        let c = model.controller
-        if let np = snapshot {
-            switch np.state {
-            case .playing:
-                switch c.connection {
-                case .connected:
-                    return ("checkmark.circle.fill", Theme.green, l10n.t("popover.showing"))
-                case .connecting:
-                    return ("arrow.triangle.2.circlepath", Theme.yellow, l10n.t("popover.connecting"))
-                case .waitingForDiscord:
-                    return ("exclamationmark.circle.fill", Theme.orange, l10n.t("popover.discordNotRunning"))
-                case .failed(let message):
-                    return ("exclamationmark.triangle.fill", Theme.red, message)
-                case .disconnected:
-                    return ("circle.dashed", .secondary, l10n.t("header.off"))
-                }
-            case .paused:
-                if !c.options.showWhenPaused {
-                    return ("pause.circle.fill", .secondary, l10n.t("popover.pausedHidden"))
-                }
-                switch c.connection {
-                case .connected:
-                    return ("pause.circle.fill", .secondary, l10n.t("popover.pausedShown"))
-                case .waitingForDiscord:
-                    return ("exclamationmark.circle.fill", Theme.orange, l10n.t("popover.discordNotRunning"))
-                case .failed(let message):
-                    return ("exclamationmark.triangle.fill", Theme.red, message)
-                case .connecting:
-                    return ("arrow.triangle.2.circlepath", Theme.yellow, l10n.t("popover.connecting"))
-                case .disconnected:
-                    return ("circle.dashed", .secondary, l10n.t("header.off"))
-                }
-            case .stopped:
-                break
-            }
-        }
-        if !c.isMusicRunning {
-            return ("music.note", .secondary, l10n.t("popover.musicNotRunning"))
-        }
-        return ("music.note", .secondary, l10n.t("popover.notPlaying"))
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
-/// Smooth ambient backdrop derived from the album artwork + material.
-struct PopoverBackground: View {
-    let backdrop: NSImage?
-    let accent: AccentPalette
+/// A consistent control for the main panel and General settings. An open
+/// connection alone does not imply that Discord is displaying a track.
+struct SharingRow: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            if let backdrop {
-                Image(nsImage: backdrop)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .frame(minWidth: 420, minHeight: 780)
-                    .saturation(1.55)
-                    .opacity(colorScheme == .dark ? 0.72 : 0.46)
-                Color(nsColor: .windowBackgroundColor)
-                    .opacity(colorScheme == .dark ? 0.34 : 0.52)
-            } else {
-                blob(accent.primaryColor, opacity: colorScheme == .dark ? 0.26 : 0.14, size: 460, x: 170, y: 300)
-                blob(accent.secondaryColor, opacity: colorScheme == .dark ? 0.24 : 0.12, size: 460, x: -170, y: -300)
+        @Bindable var settings = model.settings
+        let status = self.status
+        let title = model.l10n.t("sharing.enabled")
+        HStack(spacing: 11) {
+            Image(systemName: status.icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(colorScheme == .dark ? status.tint : status.tint.mix(with: .black, by: 0.36))
+                .frame(width: 32, height: 32)
+                .background(status.tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(status.text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary.opacity(0.72))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .opacity(colorScheme == .dark ? 0.55 : 0.6)
+            .accessibilityHidden(true)
+            Spacer(minLength: 3)
+            Toggle(title, isOn: $settings.sharingEnabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel(title)
+                .accessibilityHint(status.text)
         }
-        .clipped()
+        .help(status.help ?? status.text)
     }
 
-    /// Soft radial-gradient glow that renders reliably everywhere (no blur filter needed).
-    private func blob(_ color: Color, opacity: Double, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
-        Circle()
-            .fill(
-                RadialGradient(
-                    colors: [color.opacity(opacity), color.opacity(opacity * 0.45), color.opacity(0)],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: size / 2
-                )
-            )
-            .frame(width: size, height: size)
-            .offset(x: x, y: y)
+    private var status: (icon: String, tint: Color, text: String, help: String?) {
+        let l10n = model.l10n
+        guard model.settings.sharingEnabled else {
+            return ("lock.fill", .secondary, l10n.t("sharing.private"), nil)
+        }
+        let controller = model.controller
+        guard let item = controller.nowPlaying, item.state != .stopped else {
+            return ("music.note", .secondary, l10n.t("sharing.ready"), nil)
+        }
+        if item.state == .paused, !controller.options.showWhenPaused {
+            return ("pause.fill", .secondary, l10n.t("popover.pausedHidden"), nil)
+        }
+        switch controller.connection {
+        case .connected(let user) where controller.isPresenceActive:
+            let label = l10n.t(item.state == .paused ? "popover.pausedShown" : "popover.showing")
+            return ("dot.radiowaves.left.and.right", Theme.green, label, user?.displayName)
+        case .waitingForDiscord:
+            return ("exclamationmark.circle", Theme.orange, l10n.t("popover.discordNotRunning"), nil)
+        case .failed(let message):
+            return ("exclamationmark.triangle", Theme.red, l10n.t("header.failed"), message)
+        case .disconnected, .connecting, .connected:
+            return ("arrow.triangle.2.circlepath", .secondary, l10n.t("popover.connecting"), nil)
+        }
     }
 }
 
-/// Live progress bar with elapsed/remaining labels. Click or drag to seek.
-struct ProgressSection: View {
-    let snapshot: NowPlaying
-    var accent: AccentPalette = .fallback
-    var onSeek: ((Double) -> Void)?
-
-    @State private var dragFraction: Double?
-    @State private var hovering = false
+/// A static wash sampled from the current cover. No live material, blur
+/// filters, or continuous animations are needed for the artwork.
+private struct PlayerBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let backdrop: NSImage?
+    let palette: AccentPalette
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { context in
-            let now = context.date
-            let duration = snapshot.duration
-            let livePosition = snapshot.position(at: now)
-            let position = dragFraction.map { $0 * duration } ?? livePosition
-            let fraction = dragFraction ?? (duration > 0 ? min(max(livePosition / duration, 0), 1) : 0)
-
-            VStack(spacing: 3) {
-                GeometryReader { geometry in
-                    let width = geometry.size.width
-                    let knobSize: CGFloat = (hovering || dragFraction != nil) ? 14 : 10
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.primary.opacity(0.10))
-                            .frame(height: 5)
-                        Capsule()
-                            .fill(accent.horizontalGradient)
-                            .frame(width: max(knobSize, width * fraction), height: 5)
-                        Circle()
-                            .fill(.white)
-                            .frame(width: knobSize, height: knobSize)
-                            .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 1)
-                            .offset(x: max(0, min(width - knobSize, width * fraction - knobSize / 2)))
+        let base = Color(nsColor: .windowBackgroundColor)
+        let dark = colorScheme == .dark
+        base.overlay {
+            if !reduceTransparency, contrast == .standard {
+                ZStack {
+                    if let backdrop {
+                        Image(nsImage: backdrop)
+                            .resizable()
+                            .interpolation(.high)
+                            .opacity(dark ? 0.48 : 0.27)
                     }
-                    .frame(width: width, height: 18)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                dragFraction = min(max(value.location.x / max(width, 1), 0), 1)
-                            }
-                            .onEnded { value in
-                                let target = min(max(value.location.x / max(width, 1), 0), 1)
-                                dragFraction = nil
-                                onSeek?(target)
-                            }
-                    )
-                    .onHover { hovering = $0 }
+                    LinearGradient(colors: [palette.primaryColor.opacity(dark ? 0.24 : 0.15),
+                                            palette.secondaryColor.opacity(dark ? 0.22 : 0.10)],
+                                   startPoint: .topLeading, endPoint: .trailing)
+                    LinearGradient(stops: [.init(color: base.opacity(0.36), location: 0),
+                                           .init(color: base.opacity(0.06), location: 0.30),
+                                           .init(color: base.opacity(0.78), location: 0.62),
+                                           .init(color: base, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
-                .frame(height: 18)
-
-                HStack {
-                    Text(formatTime(position))
-                    Spacer()
-                    Text("-\(formatTime(max(0, duration - position)))")
-                }
-                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.secondary)
             }
-            .animation(.easeOut(duration: 0.18), value: fraction)
-            .animation(.easeOut(duration: 0.15), value: hovering)
         }
-        // Keep the timeline physically left-to-right even in right-to-left languages.
-        .environment(\.layoutDirection, .leftToRight)
     }
 }

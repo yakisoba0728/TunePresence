@@ -1,13 +1,13 @@
 import Foundation
 
-/// Playback state reported by Apple Music.
+/// Playback state reported by a player.
 public enum PlaybackState: String, Codable, Sendable, Equatable {
     case playing
     case paused
     case stopped
 }
 
-/// A snapshot of what Apple Music is currently playing.
+/// A track and a time anchor for projecting its playback position.
 public struct NowPlaying: Equatable, Sendable, Codable {
     public var title: String
     public var artist: String
@@ -74,7 +74,7 @@ public struct NowPlaying: Equatable, Sendable, Codable {
     public func position(at date: Date = Date()) -> TimeInterval {
         guard state == .playing else { return max(0, position) }
         let raw = max(0, position) + date.timeIntervalSince(sampledAt)
-        if duration > 0 { return min(raw, duration) }
+        if duration > 0 { return min(max(0, raw), duration) }
         return max(0, raw)
     }
 
@@ -82,6 +82,16 @@ public struct NowPlaying: Equatable, Sendable, Codable {
     public func remaining(at date: Date = Date()) -> TimeInterval {
         guard duration > 0 else { return 0 }
         return max(0, duration - position(at: date))
+    }
+
+    /// An unchanged player sample only advances the existing clock. Keep one anchor so the
+    /// entire popover and menu bar do not redraw for every normal position update.
+    func continuesPlayback(of previous: NowPlaying, tolerance: TimeInterval = 0.35) -> Bool {
+        guard abs(position - previous.position(at: sampledAt)) <= tolerance else { return false }
+        var aligned = previous
+        aligned.position = position
+        aligned.sampledAt = sampledAt
+        return aligned == self
     }
 
     /// A stable identity for the currently loaded track (ignores playback position/state).

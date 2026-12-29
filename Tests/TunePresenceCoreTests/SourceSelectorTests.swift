@@ -183,3 +183,61 @@ final class SourceSelectorTests: XCTestCase {
         XCTAssertTrue(prefs.allows(.tidal))
     }
 }
+
+extension SourceSelectorTests {
+    func testDisabledExtensionAndStoppedSourcesDoNotWin() {
+        var prefs = all
+        prefs.browserExtension = false
+        let choice = SourceSelector.choose(
+            preferences: prefs,
+            extensionSnapshot: snapshot("Ignored", source: .youtubeMusic),
+            appleMusicSnapshot: snapshot("Stopped", state: .stopped),
+            spotifySnapshot: snapshot("Paused", state: .paused, source: .spotify),
+            systemSnapshot: nil, spotifyRunning: true
+        )
+        XCTAssertEqual(choice?.source, .spotify)
+    }
+
+    func testCandidatesStopAtFirstPlayingSource() {
+        var candidates = SourceSelector.Candidates(all)
+        candidates.consider(snapshot("Web", state: .paused, source: .youtubeMusic), from: .extensionBridge)
+        XCTAssertTrue(candidates.needsMore)
+        candidates.consider(snapshot("Music"), from: .appleMusic)
+        XCTAssertFalse(candidates.needsMore)
+        candidates.consider(snapshot("Spotify", source: .spotify), from: .spotify, spotifyRunning: true)
+        XCTAssertEqual(candidates.best?.source, .appleMusic)
+    }
+
+    func testDesktopProbeThrottlesIdleAndRespectsInvalidations() {
+        var probe = DesktopProbe()
+        let now = Date()
+        XCTAssertTrue(probe.needsRead(now: now))
+        probe.record(nil, revision: probe.revision, now: now)
+        XCTAssertFalse(probe.needsRead(now: now.addingTimeInterval(1)))
+        XCTAssertTrue(probe.needsRead(now: now.addingTimeInterval(5)))
+        let revision = probe.revision
+        probe.invalidate()
+        probe.record(snapshot("old", state: .paused), revision: revision, now: now)
+        XCTAssertTrue(probe.needsRead(now: now))
+        XCTAssertNil(probe.snapshot)
+        probe.record(snapshot("paused", state: .paused), revision: probe.revision, now: now)
+        XCTAssertFalse(probe.needsRead(now: now.addingTimeInterval(2)))
+        XCTAssertEqual(probe.snapshot?.title, "paused")
+        probe.record(snapshot("playing"), revision: probe.revision, now: now)
+        XCTAssertTrue(probe.needsRead(now: now))
+    }
+}
+
+extension SourceSelectorTests {
+    func testLightweightSamplesCannotExtendTheMetadataDeadline() {
+        var probe = DesktopProbe()
+        let item = snapshot("Playing")
+        let now = item.sampledAt
+        probe.record(item, revision: probe.revision, now: now)
+        XCTAssertEqual(probe.anchor(now: now.addingTimeInterval(4)), item)
+        probe.record(item, revision: probe.revision, now: now.addingTimeInterval(18), full: false)
+        XCTAssertNil(probe.anchor(now: now.addingTimeInterval(20)))
+        probe.invalidate()
+        XCTAssertNil(probe.anchor(now: now.addingTimeInterval(1)))
+    }
+}

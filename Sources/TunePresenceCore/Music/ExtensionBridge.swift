@@ -100,7 +100,21 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
         private var lastSourceName: String?
         private var status: Status = .stopped
         private var boundPort: UInt16
-        private var artworkCache: [String: Data] = [:]
+        private var cachedCover: (url: String, data: Data)?
+        private var playbackHandler: (@Sendable () -> Void)?
+
+        func setPlaybackHandler(_ handler: (@Sendable () -> Void)?) {
+            lock.withLock { playbackHandler = handler }
+        }
+
+        func clearSession() {
+            lock.withLock {
+                latest = nil
+                lastUpdate = nil
+                lastSourceName = nil
+                cachedCover = nil
+            }
+        }
 
         init(port: UInt16) {
             self.boundPort = port
@@ -145,23 +159,14 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
             return snapshot
         }
 
-        func artworkURL() -> String? {
-            lock.lock()
-            defer { lock.unlock() }
-            return latest?.artworkURL
-        }
-
         func cachedArtwork(for url: String) -> Data? {
-            lock.lock()
-            defer { lock.unlock() }
-            return artworkCache[url]
+            lock.withLock { cachedCover?.url == url ? cachedCover?.data : nil }
         }
 
         func cacheArtwork(_ data: Data, for url: String) {
-            lock.lock()
-            if artworkCache.count > 8 { artworkCache.removeAll() }
-            artworkCache[url] = data
-            lock.unlock()
+            lock.withLock {
+                if latest?.artworkURL == url { cachedCover = (url, data) }
+            }
         }
 
         func ingest(_ payload: Payload, receivedAt: Date = Date()) {
@@ -171,11 +176,28 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
             let album = ExtensionBridge.clampText(payload.album ?? "")
 
             lock.lock()
-            defer { lock.unlock() }
+            let previous = latest
+            let previousUpdate = lastUpdate
+            defer {
+                // Heartbeats advance the sample clock without waking every other player bridge.
+                let changed: Bool
+                if let previous, let latest, let previousUpdate {
+                    let ttl = previous.state == .playing ? ExtensionBridge.playingStaleAfter : ExtensionBridge.pausedStaleAfter
+                    changed = receivedAt.timeIntervalSince(previousUpdate) > ttl
+                        || !latest.continuesPlayback(of: previous, tolerance: 1.5)
+                } else {
+                    changed = previous != latest
+                }
+                if cachedCover?.url != latest?.artworkURL { cachedCover = nil }
+                let notify = changed ? playbackHandler : nil
+                lock.unlock()
+                notify?()
+            }
 
             if stateText == "stopped" || title.isEmpty {
                 latest = nil
                 lastUpdate = nil
+                lastSourceName = nil
                 return
             }
 
@@ -186,7 +208,7 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
             let rawDuration = payload.duration ?? 0
             let duration = rawDuration.isFinite ? min(max(0, rawDuration), ExtensionBridge.maxDuration) : 0
             let rawPosition = payload.position ?? 0
-            let safePosition = rawPosition.isFinite ? max(0, rawPosition) : 0
+            let safePosition = rawPosition.isFinite ? min(max(0, rawPosition), ExtensionBridge.maxDuration) : 0
             let position = duration > 0 ? min(safePosition, duration) : safePosition
 
             // Only trust a client timestamp that is recent and finite; otherwise sample "now".
@@ -260,6 +282,7 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
                 listener = nil
                 connections.values.forEach { $0.cancel() }
                 connections.removeAll()
+                box.clearSession()
                 box.setStatus(.stopped)
             }
         }
@@ -279,7 +302,7 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
                     self?.accept(connection)
                 }
                 newListener.stateUpdateHandler = { [weak self, weak newListener] state in
-                    guard let self, let newListener else { return }
+                    guard let self, let newListener, self.listener === newListener else { return }
                     switch state {
                     case .ready:
                         let actual = newListener.port?.rawValue ?? self.preferredPort
@@ -419,7 +442,12 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
     }
 
     public func stop() {
+        box.clearSession()
         runtime.stop()
+    }
+
+    func setPlaybackHandler(_ handler: (@Sendable () -> Void)?) {
+        box.setPlaybackHandler(handler)
     }
 
     public var currentStatus: Status { box.currentStatus }
@@ -433,10 +461,23 @@ public final class ExtensionBridge: MusicControlling, @unchecked Sendable {
     }
 
     public func fetchArtworkData() async -> Data? {
-        guard let urlString = box.artworkURL() else { return nil }
-        if let cached = box.cachedArtwork(for: urlString) { return cached }
-        guard let data = await SafeImageDownloader.data(from: urlString, maxBytes: 8 * 1024 * 1024) else { return nil }
-        box.cacheArtwork(data, for: urlString)
+        guard let snapshot = box.freshSnapshot() else { return nil }
+        return await fetchArtworkData(for: snapshot.trackKey)
+    }
+
+    public func fetchLocalArtworkData(for trackKey: String) async -> Data? {
+        guard let snapshot = box.freshSnapshot(), snapshot.trackKey == trackKey,
+              let url = snapshot.artworkURL else { return nil }
+        return box.cachedArtwork(for: url)
+    }
+
+    public func fetchArtworkData(for trackKey: String) async -> Data? {
+        guard let snapshot = box.freshSnapshot(), snapshot.trackKey == trackKey,
+              let url = snapshot.artworkURL else { return nil }
+        if let cached = box.cachedArtwork(for: url) { return cached }
+        guard let data = await SafeImageDownloader.data(from: url, maxBytes: 8 * 1024 * 1024),
+              box.freshSnapshot()?.trackKey == trackKey else { return nil }
+        box.cacheArtwork(data, for: url)
         return data
     }
 

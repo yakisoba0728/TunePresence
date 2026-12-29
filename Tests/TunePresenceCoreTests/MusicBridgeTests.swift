@@ -340,6 +340,17 @@ final class MusicBridgeTests: XCTestCase {
         XCTAssertNil(MusicBridge.parseArtworkData(from: makeList([.init(string: "x")])))
     }
 
+    func testKeyedArtworkRejectsAChangedTrackAndSupportsLocalMetadata() {
+        let image = makeDataDescriptor(Self.pngHeader)
+        let direct = makeList([.init(string: "123"), .init(string: ""), .init(string: ""), .init(string: ""), image])
+        XCTAssertEqual(MusicBridge.parseKeyedArtwork(from: direct, for: "appleMusic:123"), Data(Self.pngHeader))
+        XCTAssertNil(MusicBridge.parseKeyedArtwork(from: direct, for: "appleMusic:456"))
+        let local = makeList([.init(string: ""), .init(string: "A"), .init(string: "B"), .init(string: "C"), image])
+        XCTAssertEqual(MusicBridge.parseKeyedArtwork(from: local, for: "appleMusic|A|B|C"), Data(Self.pngHeader))
+        XCTAssertNil(MusicBridge.parseKeyedArtwork(from: local, for: "appleMusic|B|A|C"))
+        XCTAssertNil(MusicBridge.parseKeyedArtwork(from: .null(), for: "appleMusic:123"))
+    }
+
     func testMaxArtworkBytesIsTwentyMegabytes() {
         XCTAssertEqual(MusicBridge.maxArtworkBytes, 20 * 1024 * 1024)
     }
@@ -688,18 +699,15 @@ final class MusicBridgeTests: XCTestCase {
 
     // MARK: - Live AirPlay query (read-only, never switches devices)
 
-    func testLiveActiveAirPlayDevices() async {
-        guard MusicBridge.isMusicRunning else {
-            print("[MusicBridgeTests] Music is not running — skipping live AirPlay query.")
-            return
-        }
-
+    func testLiveActiveAirPlayDevices() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_MUSIC_TESTS"] == "1",
+                          "Set TUNEPRESENCE_LIVE_MUSIC_TESTS=1 for read-only player integration tests")
+        try XCTSkipUnless(MusicBridge.isMusicRunning, "Music is not running")
         let bridge = MusicBridge()
         let started = Date()
         let devices = await bridge.fetchActiveAirPlayDevices()
         let elapsed = Date().timeIntervalSince(started)
 
-        print("[MusicBridgeTests] live active AirPlay devices: count=\(devices.count) | names=\(devices) | elapsed=\(String(format: "%.3f", elapsed))s")
         XCTAssertTrue(devices.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "device names must be non-empty")
         XCTAssertFalse(devices.contains("Mac"), "the Mac itself must not be reported as an AirPlay device")
         XCTAssertLessThan(elapsed, 5.0, "fetchActiveAirPlayDevices must respect its timeout")
@@ -707,19 +715,16 @@ final class MusicBridgeTests: XCTestCase {
 
     // MARK: - Live smoke test (read-only, never sends transport commands)
 
-    func testLiveMusicSmoke() async {
-        guard MusicBridge.isMusicRunning else {
-            print("[MusicBridgeTests] Music is not running — skipping live smoke test.")
-            return
-        }
-
+    func testLiveMusicSmoke() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TUNEPRESENCE_LIVE_MUSIC_TESTS"] == "1",
+                          "Set TUNEPRESENCE_LIVE_MUSIC_TESTS=1 for read-only player integration tests")
+        try XCTSkipUnless(MusicBridge.isMusicRunning, "Music is not running")
         let bridge = MusicBridge()
 
         let metadataStarted = Date()
         let nowPlaying = await bridge.fetchNowPlaying()
         let metadataElapsed = Date().timeIntervalSince(metadataStarted)
         if let nowPlaying {
-            print("[MusicBridgeTests] live nowPlaying: title=\(nowPlaying.title) | artist=\(nowPlaying.artist) | album=\(nowPlaying.album) | albumArtist=\(nowPlaying.albumArtist) | state=\(nowPlaying.state.rawValue) | duration=\(nowPlaying.duration) | position=\(nowPlaying.position) | trackID=\(nowPlaying.trackID) | databaseID=\(nowPlaying.databaseID) | year=\(nowPlaying.year) | elapsed=\(String(format: "%.3f", metadataElapsed))s")
             XCTAssertFalse(nowPlaying.title.isEmpty, "title must be non-empty when a snapshot is returned")
             XCTAssertGreaterThanOrEqual(nowPlaying.duration, 0)
             XCTAssertGreaterThanOrEqual(nowPlaying.position, 0)

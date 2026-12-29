@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -26,23 +27,43 @@ jobs:
       - name: Show Swift version
         run: swift --version
 
+      - name: Match tag to bundle version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          test "v$VERSION" = "$GITHUB_REF_NAME"
+
       - name: Run tests
-        run: swift test
+        run: |
+          swift test
+          node --test Tests/ExtensionTests/*.test.js
 
       - name: Build app bundle
-        run: ./scripts/build_app.sh --zip
+        run: |
+          ./scripts/build_app.sh --zip
+          ./scripts/package_connector.sh
+          cd dist
+          shasum -a 256 TunePresence-*.zip TunePresence-Connector.tar.gz > SHA256SUMS
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: TunePresence
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
           generate_release_notes: true
 
       - name: Update Homebrew cask
