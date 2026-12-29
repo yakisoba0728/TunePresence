@@ -28,9 +28,10 @@ const PING_ENDPOINT = 'http://127.0.0.1:47391/v1/ping';
 const REQUEST_TIMEOUT_MS = 2000;
 
 // A tab that owns the presence and has then been silent for longer than this is considered gone
-// (closed, crashed, or frozen). Heartbeats arrive every 1.5–2 s while a track is loaded, so 5 s is
-// comfortably above that and below the app's own 6 s staleness window.
-const OWNER_STALE_MS = 5000;
+// (closed, crashed, or frozen). Leave headroom for the 2 s playing and 8 s paused heartbeats.
+// A playing tab can take over from a paused tab immediately, regardless of these timeouts.
+const PLAYING_OWNER_STALE_MS = 5000;
+const PAUSED_OWNER_STALE_MS = 15000;
 
 const STATUS_KEY = 'tpStatus';
 const MAX_URL_LENGTH = 1024;
@@ -228,7 +229,8 @@ function handleNowPlaying(rawPayload, sender) {
 
   const now = Date.now();
   if (owner.tabId !== null && owner.tabId !== tabId) {
-    const ownerIsStale = now - owner.at > OWNER_STALE_MS;
+    const staleAfter = owner.state === 'playing' ? PLAYING_OWNER_STALE_MS : PAUSED_OWNER_STALE_MS;
+    const ownerIsStale = now - owner.at > staleAfter;
     const takingOverFromPaused = payload.state === 'playing' && owner.state !== 'playing';
     // Another tab owns the presence: ignore this one until the owner pauses, goes silent, or closes.
     if (!ownerIsStale && !takingOverFromPaused) return;
@@ -251,7 +253,7 @@ function handleStopped(message, sender) {
   // A tab that reported a track but is unknown to this worker instance was the owner before a
   // service-worker restart; it is allowed to clear its own track.
   const ownedBeforeRestart = owner.tabId === null && message.hadTrack === true;
-  // Idle tabs report "stopped" once when they load and when they close. Those must never clear a
+  // Idle tabs report "stopped" once when they load. Those must never clear a
   // track that another tab is playing, so they are dropped here.
   if (!isOwner && !ownedBeforeRestart) return;
 
