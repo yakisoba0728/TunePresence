@@ -109,6 +109,13 @@ final class AppModel {
         artworkStore.load(for: controller.nowPlaying, remoteURL: controller.artworkURL)
     }
 
+    private func updateCoverPreload() {
+        guard !isPanelVisible else { return }
+        let allowed = settings.preloadAppleMusicArtwork && settings.canPreloadAppleMusicArtwork
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        artworkStore.setPreloadURL(allowed ? controller.artworkURL : nil, for: controller.nowPlaying)
+    }
+
     // Update checking (GitHub Releases).
     var updateState: UpdateState = .idle
     var updateInstallPhase: UpdateInstallPhase = .idle
@@ -130,6 +137,7 @@ final class AppModel {
     init(
         settings: AppSettings? = nil,
         music: (any MusicControlling)? = nil,
+        artworkStore: ArtworkStore? = nil,
         catalog: (any CatalogMatching)? = nil,
         uploader: ArtworkUploading = LitterboxUploader(),
         discordClient: (any DiscordIPCServicing)? = nil,
@@ -161,7 +169,8 @@ final class AppModel {
         self.coordinator = resolvedCoordinator
         self.catalogForCache = resolvedCatalog
         self.controller = controller
-        self.artworkStore = ArtworkStore(music: resolvedMusic, allowNetwork: settings.sharingEnabled)
+        self.artworkStore = artworkStore ?? ArtworkStore(music: resolvedMusic)
+        self.artworkStore.allowNetwork = settings.sharingEnabled
         if let resolvedCoordinator {
             self.accessRequester = { await resolvedCoordinator.appleMusic.requestAutomationAccess() }
         } else if let bridge = resolvedMusic as? MusicBridge {
@@ -173,7 +182,13 @@ final class AppModel {
             preferencesBox.set(SourcePreferences(options: options))
             guard let self, self.controller.isStarted else { return }
             self.controller.options = options
+            if !options.sourceAppleMusic && self.controller.nowPlaying?.source == .appleMusic {
+                self.artworkStore.clear()
+            } else {
+                self.updateCoverPreload()
+            }
         }
+        settings.onArtworkPreloadChange = { [weak self] in self?.updateCoverPreload() }
         settings.onAutomaticCheckChange = { [weak self] in self?.scheduleUpdateChecks() }
         settings.onSharingChange = { [weak self] enabled in
             guard let self else { return }
@@ -181,6 +196,9 @@ final class AppModel {
             if self.controller.isStarted {
                 self.controller.sharingEnabled = enabled
                 self.loadCurrentCover()
+                if enabled && !self.isPanelVisible {
+                    self.artworkStore.prepareWhileHidden(for: self.controller.nowPlaying)
+                }
             }
         }
         controller.onPanelSnapshotReady = { [weak self] in
@@ -188,10 +206,24 @@ final class AppModel {
             self.readyPanels = self.visiblePanels
             self.loadCurrentCover()
         }
-        controller.onArtworkResolved = { [weak self] snapshot, remoteURL in
-            guard let self, self.isPanelVisible, self.controller.isPanelSnapshotReady,
-                  self.controller.nowPlaying?.trackKey == snapshot.trackKey else { return }
-            self.artworkStore.load(for: snapshot, remoteURL: remoteURL)
+        controller.onPlaybackItemChanged = { [weak self] item in
+            guard let self else { return }
+            if item == nil {
+                self.artworkStore.hidePlayer(keeping: nil)
+            } else if self.isPanelVisible {
+                self.loadCurrentCover()
+            } else {
+                self.artworkStore.prepareWhileHidden(for: item)
+                self.updateCoverPreload()
+            }
+        }
+        controller.onArtworkResolved = { [weak self] snapshot, _ in
+            guard let self, self.controller.nowPlaying?.trackKey == snapshot.trackKey else { return }
+            if self.isPanelVisible {
+                self.loadCurrentCover()
+            } else {
+                self.updateCoverPreload()
+            }
         }
     }
 

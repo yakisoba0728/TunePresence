@@ -746,3 +746,165 @@ private extension AppleScriptRunner {
         }
     }
 }
+
+// MARK: - Independent cover queue
+
+/// Exercise the real bridge, queue and descriptor parsing without consulting running apps or
+/// executing any scripts. Only the first requested script waits for an explicit release.
+private final class HeldMusicScript: @unchecked Sendable {
+    static let pixels = Data([0x89, 0x50, 0x4e, 0x47])
+    let entered = XCTestExpectation(description: "Worker entered the held script")
+    private let gate = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private let held: String
+    private var calls: [String] = []
+
+    init(_ held: String) { self.held = held }
+
+    var scripts: [String] { lock.withLock { calls } }
+
+    func bridge() -> MusicBridge {
+        MusicBridge(isRunning: { true }, evaluator: { self.evaluate($0) })
+    }
+
+    func release() { gate.signal() }
+
+    func evaluate(_ script: String) -> NSAppleEventDescriptor {
+        let shouldHold = lock.withLock {
+            defer { calls.append(script) }
+            return calls.isEmpty && script == held
+        }
+        if shouldHold {
+            entered.fulfill()
+            if gate.wait(timeout: .now() + 4) == .timedOut { XCTFail("Independent work was blocked") }
+        }
+        func list(_ items: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
+            let values = NSAppleEventDescriptor.list()
+            for (index, item) in items.enumerated() { values.insert(item, at: index + 1) }
+            return values
+        }
+        let image = NSAppleEventDescriptor(descriptorType: 0x7464_7461, data: Self.pixels)!
+        switch script {
+        case MusicBridge.artworkScript: return image
+        case MusicBridge.keyedArtworkScript:
+            return list([.init(string: "123"), .init(string: ""), .init(string: ""), .init(string: ""), image])
+        case MusicBridge.metadataScript:
+            return list([.init(string: "playing"), .init(string: "Example"), .init(string: "Artist"),
+                         .init(string: ""), .init(string: ""), .init(double: 180), .init(double: 12),
+                         .init(string: "123"), .init(int32: 1), .init(int32: 2020)])
+        case MusicBridge.airPlayDeviceListScript:
+            return list([.init(string: "Office\tSpeaker\t1\t1")])
+        case MusicBridge.nextTrackScript: return .null()
+        default: XCTFail("Unexpected script"); return .null()
+        }
+    }
+}
+
+extension MusicBridgeTests {
+    func testHeldCoverDoesNotDelayMetadataCommandsOrAirPlay() async {
+        let scripts = HeldMusicScript(MusicBridge.keyedArtworkScript)
+        let bridge = scripts.bridge()
+        let cover = Task { await bridge.fetchLocalArtworkData(for: "appleMusic:123") }
+        await fulfillment(of: [scripts.entered], timeout: 2)
+        let item = await bridge.fetchNowPlaying()
+        XCTAssertEqual(item?.trackID, "123")
+        await bridge.send(.next)
+        let devices = await bridge.fetchAirPlayDevices()
+        XCTAssertEqual(devices.map(\.name), ["Office"])
+        XCTAssertEqual(scripts.scripts, [MusicBridge.keyedArtworkScript, MusicBridge.metadataScript,
+                                         MusicBridge.nextTrackScript, MusicBridge.airPlayDeviceListScript])
+        scripts.release()
+        let bytes = await cover.value
+        XCTAssertEqual(bytes, HeldMusicScript.pixels)
+    }
+
+    func testCoversDoNotWaitBehindAirPlayOrMetadata() async {
+        for held in [MusicBridge.airPlayDeviceListScript, MusicBridge.metadataScript] {
+            let scripts = HeldMusicScript(held)
+            let bridge = scripts.bridge()
+            let initial = Task {
+                if held == MusicBridge.metadataScript { _ = await bridge.fetchNowPlaying() }
+                else { _ = await bridge.fetchAirPlayDevices() }
+            }
+            await fulfillment(of: [scripts.entered], timeout: 2)
+            let raw = await bridge.fetchArtworkData()
+            let keyed = await bridge.fetchArtworkData(for: "appleMusic:123")
+            let stale = await bridge.fetchArtworkData(for: "appleMusic:456")
+            XCTAssertEqual(raw, HeldMusicScript.pixels)
+            XCTAssertEqual(keyed, HeldMusicScript.pixels)
+            XCTAssertNil(stale)
+            scripts.release()
+            await initial.value
+        }
+    }
+
+    func testCoverCancelledBeforeRegistrationDoesNotStartAWorker() async {
+        let scripts = HeldMusicScript("unused")
+        let runner = AppleScriptRunner(label: "test.cover", evaluator: { scripts.evaluate($0) })
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await runner.runCancellableRead(MusicBridge.artworkScript, timeout: 1) {
+                MusicBridge.parseArtworkData(from: $0)
+            }
+        }
+        let result = await task.value
+        XCTAssertNil(result)
+        XCTAssertTrue(scripts.scripts.isEmpty)
+        XCTAssertEqual(runner.pendingCount, 0)
+    }
+
+    func testTimedOutCoverAllowsAnotherReadBeforeAbandonedWorkerReturns() async {
+        let scripts = HeldMusicScript(MusicBridge.keyedArtworkScript)
+        let runner = AppleScriptRunner(label: "test.cover", evaluator: { scripts.evaluate($0) })
+        let first = Task {
+            await runner.runCancellableRead(MusicBridge.keyedArtworkScript, timeout: 0.1) {
+                MusicBridge.parseKeyedArtwork(from: $0, for: "appleMusic:123")
+            }
+        }
+        await fulfillment(of: [scripts.entered], timeout: 2)
+        let next = await runner.runCancellableRead(MusicBridge.artworkScript, timeout: 1) {
+            MusicBridge.parseArtworkData(from: $0)
+        }
+        let expired = await first.value
+        scripts.release()
+        XCTAssertNil(expired)
+        XCTAssertEqual(next, HeldMusicScript.pixels)
+    }
+
+    private func waitForQueuedCovers(_ expected: Int, on bridge: MusicBridge) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while bridge.queuedArtworkReads != expected {
+            if ContinuousClock.now >= deadline { return XCTFail("Cover queue did not reach \(expected)") }
+            await Task.yield()
+        }
+    }
+
+    func testCancelledQueuedCoversAreRemovedWithoutExecutingOrReleasingActiveScript() async {
+        let scripts = HeldMusicScript(MusicBridge.artworkScript)
+        let bridge = scripts.bridge()
+        let first = Task { await bridge.fetchArtworkData() }
+        await fulfillment(of: [scripts.entered], timeout: 2)
+        first.cancel()
+        let kept = Task { await bridge.fetchLocalArtworkData(for: "appleMusic:123") }
+        await waitForQueuedCovers(1, on: bridge)
+        for index in 0..<12 {
+            let superseded = Task {
+                if index.isMultiple(of: 2) { return await bridge.fetchArtworkData() }
+                return await bridge.fetchArtworkData(for: "appleMusic:123")
+            }
+            await waitForQueuedCovers(2, on: bridge)
+            superseded.cancel()
+            let dropped = await superseded.value
+            XCTAssertNil(dropped)
+            XCTAssertEqual(bridge.queuedArtworkReads, 1)
+        }
+        XCTAssertEqual(scripts.scripts, [MusicBridge.artworkScript])
+        scripts.release()
+        let abandoned = await first.value
+        let completed = await kept.value
+        XCTAssertNil(abandoned)
+        XCTAssertEqual(completed, HeldMusicScript.pixels)
+        XCTAssertEqual(bridge.queuedArtworkReads, 0)
+        XCTAssertEqual(scripts.scripts, [MusicBridge.artworkScript, MusicBridge.keyedArtworkScript])
+    }
+}

@@ -32,6 +32,8 @@ Already installed? Run `brew upgrade --cask tunepresence`. For a manual install,
 
 **Pick your players.** On first launch, choose the music apps you use. Start a song and click the record in the menu bar. TunePresence checks the current track when you open the player and picks up colors from its cover.
 
+**Get Apple Music covers sooner.** TunePresence prepares local artwork when the song changes. If Music doesn't provide a cover, turn on **Settings → Artwork → Preload Apple Music covers** to fetch an existing catalog match from Apple before you open the player. This option is off by default.
+
 **Follow the song.** Five fine lines drift along the part you've heard. Drag the playhead to seek. The waves settle while you scrub or pause, and stay still in Low Power Mode or with Reduce Motion enabled. [Watch the progress bar](docs/screenshots/wave.png)
 
 **Choose what to share.** Open **Settings → Presence** to preview your Discord status, edit the text and choose links. Switch off **Share on Discord** in the player to clear the status. Your choice persists across launches.

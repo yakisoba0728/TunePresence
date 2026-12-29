@@ -18,6 +18,8 @@ enum DebugPlayerChecks {
         var commands: [PlaybackCommand] = []
         var seeks: [TimeInterval] = []
         var holdNextRead = false
+        var localCover: Data?
+        var coverReads = 0
         private(set) var pending: CheckedContinuation<Void, Never>?
 
         func fetchNowPlaying() async -> NowPlaying? {
@@ -32,11 +34,16 @@ enum DebugPlayerChecks {
             pending = nil
         }
         func fetchArtworkData() async -> Data? { nil }
+        func fetchLocalArtworkData(for trackKey: String) async -> Data? {
+            guard item?.trackKey == trackKey, let localCover else { return nil }
+            coverReads += 1
+            return localCover
+        }
         func send(_ command: PlaybackCommand) async { commands.append(command) }
         func seek(to time: TimeInterval) async { seeks.append(time) }
     }
 
-    static func run(defaults: UserDefaults, track: NowPlaying) async throws {
+    static func run(defaults: UserDefaults, track: NowPlaying, cover: Data) async throws {
         guard let screen = NSScreen.main else { throw Failure("A macOS window session is required") }
         guard defaults !== UserDefaults.standard else { throw Failure("Expected isolated snapshot preferences") }
         let settings = AppSettings(defaults: defaults)
@@ -139,14 +146,22 @@ enum DebugPlayerChecks {
         panel.orderOut(nil)
         try await wait("Hidden player stayed active") { !model.isPanelVisible }
         player.item = track
+        player.localCover = cover
+        await model.controller.refresh()
+        try await wait("Missing local cover for a track reported while hidden") {
+            model.artworkStore.image(for: track) != nil
+        }
+        let prepared = model.artworkStore.image(for: track)
         panel.orderFrontRegardless()
         try await wait("Reopened player did not restore controls") {
             model.isPanelVisible && find(NSSlider.self, in: hosting) != nil
         }
+        guard player.coverReads == 1, prepared === model.artworkStore.image(for: model.controller.nowPlaying)
+        else { throw Failure("Reopening discarded or reloaded the prepared cover") }
         guard player.commands == shortcuts.map({ $0.3 }), player.seeks.count == 1 else {
             throw Failure("Unexpected duplicate transport or seek command")
         }
-        print("Player checks passed: shortcuts, seek, read-only controls, fresh track after reopen")
+        print("Player checks passed: shortcuts, seek, read-only controls, fresh track and prepared cover after reopen")
     }
 
     private static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {

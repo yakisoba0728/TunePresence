@@ -183,9 +183,9 @@ final class AppModelTests: XCTestCase {
             }
         }
         let responses = try Responses(fixture())
-        let store = ArtworkStore(music: TestSource(), retryDelay: .milliseconds(20)) { _ in
+        let store = ArtworkStore(music: TestSource(), retryDelay: .milliseconds(20), download: { _ in
             await responses.next()
-        }
+        })
         for i in 0...ArtworkStore.capacity {
             let sample = NowPlaying(title: "Title", artist: "Artist", trackID: String(i))
             store.load(for: sample, remoteURL: "https://example.com/fixture")
@@ -221,7 +221,7 @@ final class AppModelTests: XCTestCase {
         }
         let cover = try fixture()
         let gate = Gate()
-        let store = ArtworkStore(music: TestSource()) { _ in await gate.suspend() }
+        let store = ArtworkStore(music: TestSource(), download: { _ in await gate.suspend() })
         let sample = NowPlaying(title: "Title", artist: "Artist", trackID: "clear")
         store.load(for: sample, remoteURL: "https://example.com/fixture")
         await waitFor { await gate.waiting }

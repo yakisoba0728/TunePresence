@@ -9,9 +9,9 @@ import Foundation
 /// discards it.
 ///
 /// ## Serialization and timeouts
-/// Executions are serialized by a gate that lives on a dedicated serial `DispatchQueue`
-/// (`stateQueue`). The gate never waits synchronously for `NSAppleScript`: it races the script
-/// against a timeout and moves on when either finishes. If Music.app hangs, or a macOS Automation
+/// Artwork reads share their own serial gate so large covers and AirPlay enumeration never
+/// queue behind each other. Each gate races its script against a timeout and moves on when
+/// either finishes. If Music.app hangs, or a macOS Automation
 /// (TCC) prompt is left unanswered, the caller receives a timeout result and the next request is
 /// still served on a fresh worker thread. A script that was abandoned this way is ignored when it
 /// eventually returns (tracked through a generation token), so a stuck Music.app can never wedge
@@ -176,7 +176,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     func samplePosition(for previous: NowPlaying) async -> DesktopSample {
         let identity = previous.trackID
         guard !identity.isEmpty else { return .needsMetadata }
-        guard Self.isMusicRunning else { return .unavailable }
+        guard isRunning() else { return .unavailable }
         let result = await runner.runScript(Self.positionScript, timeout: 4) {
             DesktopSample.parse($0, previous: previous, identity: identity, now: Date())
         }
@@ -320,7 +320,19 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
 
     // MARK: - Init
 
-    public init() {}
+    private let isRunning: @Sendable () -> Bool
+    private let runner: AppleScriptRunner
+    private let artworkRunner: AppleScriptRunner
+
+    public convenience init() {
+        self.init(isRunning: { MusicBridge.isMusicRunning }, evaluator: nil)
+    }
+
+    init(isRunning: @escaping @Sendable () -> Bool, evaluator: AppleScriptRunner.Evaluator?) {
+        self.isRunning = isRunning
+        runner = AppleScriptRunner(label: "musicbridge", evaluator: evaluator)
+        artworkRunner = AppleScriptRunner(label: "musicbridge.artwork", evaluator: evaluator)
+    }
 
     // MARK: - Public API
 
@@ -335,7 +347,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// playback is stopped, when there is no current track, when Automation access is denied
     /// (`-1743`), when Music is unavailable (`-600`) or when the query times out.
     public func fetchNowPlaying() async -> NowPlaying? {
-        guard Self.isMusicRunning else { return nil }
+        guard isRunning() else { return nil }
         let outcome = await runner.runScript(Self.metadataScript, timeout: Self.metadataTimeout) { descriptor in
             Self.parseNowPlaying(from: descriptor, sampledAt: Date())
         }
@@ -347,12 +359,10 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// not running, the track has no artwork, access is denied, the query times out, or the payload
     /// is empty / larger than 20 MB.
     public func fetchArtworkData() async -> Data? {
-        guard Self.isMusicRunning else { return nil }
-        let outcome = await runner.runScript(Self.artworkScript, timeout: Self.artworkTimeout) { descriptor in
-            Self.parseArtworkData(from: descriptor)
+        guard !Task.isCancelled, isRunning() else { return nil }
+        return await artworkRunner.runCancellableRead(Self.artworkScript, timeout: Self.artworkTimeout) {
+            Self.parseArtworkData(from: $0)
         }
-        if case .value(let data?) = outcome { return data }
-        return nil
     }
 
     public func fetchArtworkData(for trackKey: String) async -> Data? {
@@ -360,12 +370,10 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     }
 
     public func fetchLocalArtworkData(for trackKey: String) async -> Data? {
-        guard Self.isMusicRunning, !Task.isCancelled else { return nil }
-        let result = await runner.runScript(Self.keyedArtworkScript, timeout: Self.artworkTimeout) {
+        guard !Task.isCancelled, isRunning() else { return nil }
+        return await artworkRunner.runCancellableRead(Self.keyedArtworkScript, timeout: Self.artworkTimeout) {
             Self.parseKeyedArtwork(from: $0, for: trackKey)
         }
-        if case .value(let data) = result { return data }
-        return nil
     }
 
     static func parseKeyedArtwork(from descriptor: NSAppleEventDescriptor, for trackKey: String) -> Data? {
@@ -384,7 +392,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// Sends a transport command. Fire-and-forget: errors and timeouts are ignored. Does nothing
     /// when Music is not running so a stray command can never launch Music.
     public func send(_ command: PlaybackCommand) async {
-        guard Self.isMusicRunning else { return }
+        guard isRunning() else { return }
         let source: String
         switch command {
         case .playPause: source = Self.playPauseScript
@@ -401,7 +409,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// AirPlay device is active, when Automation access is denied (`-1743`), when Music is
     /// unavailable (`-600`), on any AppleScript error, or on timeout.
     public func fetchActiveAirPlayDevices() async -> [String] {
-        guard Self.isMusicRunning else { return [] }
+        guard isRunning() else { return [] }
         let outcome = await runner.runScript(Self.airPlayDevicesScript, timeout: Self.airPlayTimeout) { descriptor in
             Self.parseActiveAirPlayDevices(from: descriptor)
         }
@@ -412,7 +420,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// Returns every AirPlay output Music reports (including the Mac itself), or `[]` when Music is
     /// not running, access is denied, or the query fails.
     public func fetchAirPlayDevices() async -> [AirPlayDevice] {
-        guard Self.isMusicRunning else { return [] }
+        guard isRunning() else { return [] }
         let outcome = await runner.runScript(Self.airPlayDeviceListScript, timeout: Self.airPlayTimeout) { descriptor in
             Self.parseAirPlayDevices(from: descriptor)
         }
@@ -424,7 +432,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// Returns `true` when Music accepted the command.
     @discardableResult
     public func selectAirPlayDevice(named name: String?) async -> Bool {
-        guard Self.isMusicRunning else { return false }
+        guard isRunning() else { return false }
         let outcome = await runner.runScript(Self.selectAirPlayDeviceScript(name: name), timeout: 4) { _ in () }
         if case .value = outcome { return true }
         return false
@@ -462,7 +470,7 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
     /// and timeouts are ignored. Does nothing when Music is not running so a stray seek can never
     /// launch Music. Negative and non-finite values are clamped to 0.
     public func seek(to time: TimeInterval) async {
-        guard Self.isMusicRunning else { return }
+        guard isRunning() else { return }
         let source = Self.seekScript(seconds: time)
         _ = await runner.runScript(source, timeout: Self.seekTimeout) { _ in () }
     }
@@ -635,7 +643,8 @@ public final class MusicBridge: DesktopPlayer, @unchecked Sendable {
         return max(0, value)
     }
 
-    private let runner = AppleScriptRunner(label: "musicbridge")
+    /// Number waiting behind an active cover request. Used to check cancellation ordering.
+    var queuedArtworkReads: Int { artworkRunner.pendingCount }
 
     /// Internal diagnostic used to exercise the same timeout and serialization path in tests.
     func runScriptReturningString(_ source: String, timeout: TimeInterval) async -> AppleScriptRunner.ScriptOutcome<String> {

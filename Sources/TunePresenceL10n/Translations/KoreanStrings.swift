@@ -101,6 +101,8 @@ enum KoreanStrings {
         "settings.section.artwork": "앨범 아트",
         "settings.catalogArtwork": "Apple Music 카탈로그에서 앨범 아트 매칭",
         "settings.catalogArtwork.footnote": "공개 iTunes Search API로 공식 커버와 곡 링크를 찾습니다.",
+        "settings.preloadAppleMusicArtwork": "Apple Music 앨범 아트 미리 불러오기",
+        "settings.preloadAppleMusicArtwork.footnote": "재생 창이 보이지 않을 때도 Apple에서 현재 곡에 맞는 앨범 아트를 미리 받습니다. Apple Music, Discord 공유, 카탈로그 매칭을 모두 켜야 합니다.",
         "settings.localArtwork": "매칭 실패 시 로컬 앨범 아트 업로드",
         "settings.localArtwork.footnote": "Music의 커버 이미지를 선택한 이미지 호스트에 업로드합니다. Apple Music 카탈로그에 없는 로컬 파일에 유용합니다.",
         "settings.catalogRegion": "카탈로그 지역",

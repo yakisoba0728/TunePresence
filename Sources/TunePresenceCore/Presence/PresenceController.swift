@@ -61,6 +61,10 @@ public final class PresenceController {
     /// Called once per presentation, including an unchanged track or a confirmed idle player.
     @ObservationIgnored public var onPanelSnapshotReady: (() -> Void)?
 
+    /// Fired as soon as a track or playback state changes, before AirPlay or a
+    /// catalog lookup can delay preparing its local cover. Clock ticks don't fire it.
+    @ObservationIgnored public var onPlaybackItemChanged: ((NowPlaying?) -> Void)?
+
     /// Fired once per track or artwork change, never on an ordinary progress sample.
     @ObservationIgnored public var onArtworkResolved: ((NowPlaying, String?) -> Void)?
 
@@ -168,6 +172,7 @@ public final class PresenceController {
         isStarted = false
         isPlaying = false
         nowPlaying = nil
+        onPlaybackItemChanged?(nil)
         canControlPlayback = false
         clearAirPlay()
         debounceTask?.cancel()
@@ -436,10 +441,12 @@ public final class PresenceController {
     }
 
     private func applySample(_ sample: NowPlaying?, controllable: Bool) {
-        if nowPlaying?.trackKey != sample?.trackKey {
+        let trackChanged = nowPlaying?.trackKey != sample?.trackKey
+        let stateChanged = nowPlaying?.state != sample?.state
+        if trackChanged {
             invalidatePendingWork()
             clearArtworkPresentation()
-        } else if nowPlaying?.state != sample?.state {
+        } else if stateChanged {
             revision &+= 1
             if sample?.state == .paused && !options.showWhenPaused { artwork.cancelPending() }
         }
@@ -457,6 +464,7 @@ public final class PresenceController {
             isPanelSnapshotReady = true
             onPanelSnapshotReady?()
         }
+        if trackChanged || stateChanged { onPlaybackItemChanged?(nowPlaying) }
     }
 
     /// Keep writes serialized even if new metadata arrives during a pending lookup or IPC
@@ -474,8 +482,9 @@ public final class PresenceController {
         repeat {
             needsAnotherSync = false
             let current = revision
-            await updateAirPlay(revision: current)
-            if current == revision { await syncPresence(revision: current) }
+            let devices = updateAirPlayIfNeeded(revision: current)
+            await syncPresence(revision: current, devices: devices)
+            await devices?.value
         } while needsAnotherSync && acceptsEvents
     }
 
@@ -485,10 +494,12 @@ public final class PresenceController {
         lastAirPlayCheck = .distantPast
     }
 
-    private func updateAirPlay(revision current: UInt64) async {
+    /// The device list can take a second. Start it alongside the artwork lookup,
+    /// then join it before formatting any activity that may mention the output.
+    private func updateAirPlayIfNeeded(revision current: UInt64) -> Task<Void, Never>? {
         guard options.sourceAppleMusic, isMusicRunning, nowPlaying?.source == .appleMusic else {
             clearAirPlay()
-            return
+            return nil
         }
         let usesDevice = options.mentionAirPlayDevice || (options.useCustomTemplate
             && (options.detailsTemplate.contains("{device}") || options.stateTemplate.contains("{device}")))
@@ -496,14 +507,16 @@ public final class PresenceController {
         // One listing provides both active flags and names. Hidden controls never poll
         // AirPlay unless the output name can appear on a visible Discord activity.
         let publishable = nowPlaying?.state == .playing || options.showWhenPaused
-        guard panelVisible || (sharingEnabled && isDiscordRunning && publishable && usesDevice) else { return }
-        guard now.timeIntervalSince(lastAirPlayCheck) >= 10 || now < lastAirPlayCheck else { return }
-        let devices = await music.fetchAirPlayDevices()
-        guard revision == current else { return }
-        lastAirPlayCheck = now
-        let output = devices.first { $0.isActive && !$0.isComputer }?.name
-        if airPlayOutput != output { airPlayOutput = output }
-        if airPlayDevices != devices { airPlayDevices = devices }
+        guard panelVisible || (sharingEnabled && isDiscordRunning && publishable && usesDevice) else { return nil }
+        guard now.timeIntervalSince(lastAirPlayCheck) >= 10 || now < lastAirPlayCheck else { return nil }
+        return Task { [weak self, music] in
+            let devices = await music.fetchAirPlayDevices()
+            guard let self, self.revision == current else { return }
+            self.lastAirPlayCheck = now
+            let output = devices.first { $0.isActive && !$0.isComputer }?.name
+            if self.airPlayOutput != output { self.airPlayOutput = output }
+            if self.airPlayDevices != devices { self.airPlayDevices = devices }
+        }
     }
 
     private func clearArtworkPresentation() {
@@ -528,7 +541,7 @@ public final class PresenceController {
 
     // MARK: Presence sync
 
-    private func syncPresence(revision current: UInt64) async {
+    private func syncPresence(revision current: UInt64, devices: Task<Void, Never>?) async {
         guard let sample = nowPlaying, sample.state != .stopped else {
             artwork.cancelPending()
             clearArtworkPresentation()
@@ -554,6 +567,8 @@ public final class PresenceController {
         }
         guard current == revision else { return }
         present(sample, artwork: resolved)
+        await devices?.value
+        guard current == revision else { return }
         let now = Date()
         let device = sample.source == .appleMusic ? airPlayOutput : nil
         let settings = presentationRevision

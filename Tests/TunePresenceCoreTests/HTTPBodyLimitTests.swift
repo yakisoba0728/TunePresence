@@ -58,6 +58,17 @@ final class HTTPBodyLimitTests: XCTestCase {
         }
     }
 
+    func testBackgroundArtworkAllowsOnlyAppleCatalogHosts() {
+        XCTAssertTrue(SafeImageDownloader.isAppleArtwork(URL(string: "https://is1-ssl.mzstatic.com/image/thumb/a.jpg")))
+        XCTAssertTrue(SafeImageDownloader.isAppleArtwork(URL(string: "https://IS2.MZSTATIC.COM/a.jpg")))
+        for value in ["http://is1.mzstatic.com/a.jpg", "https://example.com/a.jpg",
+                      "https://notmzstatic.com/a.jpg", "https://is1.mzstatic.com.example.org/a.jpg",
+                      "https://is1.mzstatic.com:8080/a.jpg"] {
+            XCTAssertFalse(SafeImageDownloader.isAppleArtwork(URL(string: value)), value)
+        }
+        XCTAssertFalse(SafeImageDownloader.isAppleArtwork(nil))
+    }
+
     func testCoverDownloadEnforcesStreamedLimitAndAcceptsExactSize() async {
         let config = makeSession().configuration
         let body = Data(repeating: 0x31, count: 1024)

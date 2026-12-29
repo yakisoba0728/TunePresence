@@ -1,6 +1,6 @@
 import Foundation
 
-/// A per-player AppleScript queue. A hung script may finish after its deadline on a different
+/// A serialized AppleScript queue. A hung script may finish after its deadline on a different
 /// worker, so each execution owns its script and parses its result on the same worker thread.
 /// Only the serialized state queue can finish a request and resume its continuation.
 final class AppleScriptRunner: @unchecked Sendable {
@@ -11,23 +11,33 @@ final class AppleScriptRunner: @unchecked Sendable {
         case timedOut
     }
 
+    /// An injected evaluator returns a descriptor on the same worker as the parser.
+    typealias Evaluator = @Sendable (String) -> NSAppleEventDescriptor
+    private let evaluator: Evaluator?
     private let stateQueue: DispatchQueue
     private let workerQueue: DispatchQueue
     private var timer: DispatchSourceTimer?
 
-    init(label: String) {
+    init(label: String, evaluator: Evaluator? = nil) {
+        self.evaluator = evaluator
         stateQueue = DispatchQueue(label: "com.tunepresence.\(label).state")
         workerQueue = DispatchQueue(
             label: "com.tunepresence.\(label).worker", qos: .userInitiated, attributes: .concurrent
         )
     }
 
-    // The following three properties are confined to `stateQueue`.
+    // Cancellation and queue state are confined to `stateQueue`.
+    private final class Read: @unchecked Sendable {
+        var cancelled = false
+    }
+
     private var generation: UInt64 = 0
     private var isExecuting = false
-    private var pendingStarters: [() -> Void] = []
+    private var pending: [(read: Read?, resume: () -> Void)] = []
 
-    /// Runs `source` off the main thread, serialized with every other script of this bridge, and
+    var pendingCount: Int { stateQueue.sync { pending.count } }
+
+    /// Runs `source` off the main thread, serialized with every other script of this runner, and
     /// hands the raw result descriptor to `parse` on the worker thread.
     ///
     /// - Returns: `.value` with the parsed result, `.failed` with the AppleScript error number and
@@ -38,31 +48,55 @@ final class AppleScriptRunner: @unchecked Sendable {
         timeout: TimeInterval,
         parse: @escaping @Sendable (NSAppleEventDescriptor) -> T
     ) async -> ScriptOutcome<T> {
-        await withCheckedContinuation { (continuation: CheckedContinuation<ScriptOutcome<T>, Never>) in
+        await withCheckedContinuation { continuation in
             stateQueue.async {
-                self.enqueue(source: source, timeout: timeout, parse: parse, continuation: continuation)
+                self.enqueue {
+                    self.beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
+                }
             }
         }
     }
 
+    /// Discard a superseded read while it is queued. Once started the script must still
+    /// hold its place until completion or timeout, even if its caller no longer wants it.
+    func runCancellableRead<T: Sendable>(
+        _ source: String,
+        timeout: TimeInterval,
+        parse: @escaping @Sendable (NSAppleEventDescriptor) -> T?
+    ) async -> T? {
+        let read = Read()
+        let outcome: ScriptOutcome<T?> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                stateQueue.async {
+                    self.enqueue(read: read) {
+                        guard !read.cancelled else {
+                            continuation.resume(returning: .value(nil))
+                            return
+                        }
+                        self.beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
+                    }
+                }
+            }
+        } onCancel: {
+            self.stateQueue.async {
+                read.cancelled = true
+                if let index = self.pending.firstIndex(where: { $0.read === read }) {
+                    self.pending.remove(at: index).resume()
+                }
+            }
+        }
+        guard !Task.isCancelled, case .value(let value) = outcome else { return nil }
+        return value
+    }
+
     // MARK: Gate (all called on `stateQueue`)
 
-    private func enqueue<T: Sendable>(
-        source: String,
-        timeout: TimeInterval,
-        parse: @escaping @Sendable (NSAppleEventDescriptor) -> T,
-        continuation: CheckedContinuation<ScriptOutcome<T>, Never>
-    ) {
-        guard isExecuting else {
-            beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
-            return
-        }
-        pendingStarters.append { [weak self] in
-            guard let self else {
-                continuation.resume(returning: .timedOut)
-                return
-            }
-            self.beginExecution(source: source, timeout: timeout, parse: parse, continuation: continuation)
+    private func enqueue(read: Read? = nil, resume: @escaping () -> Void) {
+        // Cancellation can arrive before the continuation is registered.
+        if isExecuting && read?.cancelled != true {
+            pending.append((read, resume))
+        } else {
+            resume()
         }
     }
 
@@ -83,7 +117,10 @@ final class AppleScriptRunner: @unchecked Sendable {
         // timeout timer had already resumed — a fatal "resumed more than once" crash whenever a
         // bridge was released while an abandoned script was still running.
         workerQueue.async {
-            let outcome = autoreleasepool { Self.execute(source: source, parse: parse) }
+            let outcome: ScriptOutcome<T> = autoreleasepool {
+                if let evaluator = self.evaluator { return .value(parse(evaluator(source))) }
+                return Self.execute(source: source, parse: parse)
+            }
             self.stateQueue.async {
                 self.finish(token: token, outcome: outcome, continuation: continuation)
             }
@@ -112,9 +149,8 @@ final class AppleScriptRunner: @unchecked Sendable {
         timer = nil
         isExecuting = false
         continuation.resume(returning: outcome)
-        if !pendingStarters.isEmpty {
-            let startNext = pendingStarters.removeFirst()
-            startNext()
+        if !pending.isEmpty {
+            pending.removeFirst().resume()
         }
     }
 

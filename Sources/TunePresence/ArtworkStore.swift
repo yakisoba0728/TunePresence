@@ -4,13 +4,17 @@ import ImageIO
 import Observation
 import TunePresenceCore
 
-/// UI-only cover cache. Hidden panels do not schedule downloads or retries.
+/// Decoded covers for the player. Only a stable, playing Music.app track can
+/// prepare its cover while hidden. Background catalog downloads are opt-in.
 @MainActor
 @Observable
 final class ArtworkStore {
     private let music: MusicControlling
     private let download: @Sendable (String) async -> Data?
+    private let preload: @Sendable (String) async -> Data?
     private let retryDelay: Duration
+    private let preparationDelay: Duration
+    private let localHeadStart: Duration
 
     struct Cover {
         // Keep the decoded pixels independent of the current screen scale.
@@ -21,10 +25,42 @@ final class ArtworkStore {
 
     private(set) var covers = [String: Cover]()
     @ObservationIgnored private var order = [String]()
-    @ObservationIgnored private var activeKey: String?
-    @ObservationIgnored private var fallbackURL: String?
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var retrying = false
+    // One request owns all results for one track. A cancelled read may still return,
+    // even after the user has switched back to the same song.
+    @MainActor private final class Request {
+        let key: String
+        let isMusic: Bool
+        var visible = false
+        var fallbackURL: String?
+        var attemptedURL: String?
+        var preloaded = false
+        var attempts = 0
+        var start: Task<Void, Never>?
+        var source: Task<Void, Never>?
+        var sourceDeadline: ContinuousClock.Instant?
+        var headStart: Task<Void, Never>?
+        var fallback: Task<Void, Never>?
+        var retry: Task<Void, Never>?
+
+        init(_ item: NowPlaying) {
+            key = item.trackKey
+            isMusic = item.source == .appleMusic
+        }
+
+        func cancelForegroundWork() {
+            headStart?.cancel()
+            headStart = nil
+            fallback?.cancel()
+            fallback = nil
+            retry?.cancel()
+            retry = nil
+            fallbackURL = nil
+            attemptedURL = nil
+            visible = false
+        }
+    }
+
+    @ObservationIgnored private var request: Request?
     @ObservationIgnored var allowNetwork: Bool {
         didSet {
             if oldValue != allowNetwork { suspend() }
@@ -36,6 +72,11 @@ final class ArtworkStore {
     init(
         music: MusicControlling, allowNetwork: Bool = true,
         retryDelay: Duration = .seconds(30),
+        preparationDelay: Duration = .milliseconds(180),
+        localHeadStart: Duration = .milliseconds(140),
+        preload: @escaping @Sendable (String) async -> Data? = {
+            await SafeImageDownloader.data(from: $0, maxBytes: 2 * 1024 * 1024, timeout: 4, appleArtworkOnly: true)
+        },
         download: @escaping @Sendable (String) async -> Data? = {
             await SafeImageDownloader.data(from: $0, maxBytes: 8 * 1024 * 1024, timeout: 8)
         }
@@ -43,7 +84,10 @@ final class ArtworkStore {
         self.music = music
         self.allowNetwork = allowNetwork
         self.retryDelay = retryDelay
+        self.preparationDelay = preparationDelay
+        self.localHeadStart = localHeadStart
         self.download = download
+        self.preload = preload
     }
 
     func image(for snapshot: NowPlaying?) -> CGImage? {
@@ -58,14 +102,40 @@ final class ArtworkStore {
         snapshot.flatMap { covers[$0.trackKey]?.palette } ?? .fallback
     }
 
-    /// Prefer the player's artwork. A late catalog result can complete an earlier miss.
+    /// Called on a confirmed track or state change, never on progress ticks.
+    /// Coalesce rapid skips before requesting local bytes.
+    func prepareWhileHidden(for item: NowPlaying?) {
+        hidePlayer(keeping: item)
+        guard let item, item.source == .appleMusic, item.state == .playing,
+              covers[item.trackKey] == nil, request == nil else { return }
+        let pending = Request(item)
+        request = pending
+        pending.start = Task { [weak self, weak pending, preparationDelay] in
+            do { try await Task.sleep(for: preparationDelay, tolerance: .milliseconds(20)) } catch { return }
+            guard let self, let pending, self.request === pending, !Task.isCancelled else { return }
+            self.readSource(pending)
+        }
+    }
+
+    /// The URL must come from the catalog result for this exact song. Do not
+    /// search again, contact an upload host, or retry while the window is hidden.
+    func setPreloadURL(_ url: String?, for item: NowPlaying?) {
+        guard let pending = request, pending.isMusic, pending.key == item?.trackKey,
+              !pending.visible else { return }
+        guard allowNetwork, item?.state == .playing, let url,
+              SafeImageDownloader.isAppleArtwork(URL(string: url)) else {
+            pending.cancelForegroundWork()
+            return
+        }
+        pending.fallbackURL = url
+        if pending.attempts > 0 { advance(pending) }
+    }
+
+    /// The visible player adopts a pending local read or skips its settling delay.
     func load(for snapshot: NowPlaying?, remoteURL: String? = nil) {
         guard let snapshot, snapshot.state != .stopped else { suspend(); return }
         let key = snapshot.trackKey
-        if activeKey != key {
-            suspend()
-            activeKey = key
-        }
+        if request?.key != key { suspend() }
         if covers[key] != nil {
             if order.last != key {
                 order.removeAll { $0 == key }
@@ -73,46 +143,103 @@ final class ArtworkStore {
             }
             return
         }
-        if allowNetwork, let remoteURL, remoteURL != fallbackURL {
-            fallbackURL = remoteURL
-            if retrying {
-                task?.cancel()
-                task = nil
-                retrying = false
-            }
+
+        let pending = request ?? Request(snapshot)
+        request = pending
+        let opening = !pending.visible
+        pending.visible = true
+        if allowNetwork, let remoteURL, remoteURL != pending.fallbackURL {
+            pending.fallbackURL = remoteURL
+            pending.retry?.cancel()
+            pending.retry = nil
         }
-        guard task == nil else { return }
-        let network = allowNetwork
-        task = Task { [weak self, music, download, retryDelay] in
-            // One bounded retry handles a transient failure without a recurring timer.
-            for attempt in 0...1 {
-                guard !Task.isCancelled else { return }
-                let data: Data?
-                if network {
-                    data = await music.fetchArtworkData(for: key)
-                } else {
-                    data = await music.fetchLocalArtworkData(for: key)
-                }
-                guard !Task.isCancelled else { return }
-                var result = await Self.thumbnail(data)
-                guard !Task.isCancelled else { return }
-                let url = self?.fallbackURL
-                if result == nil, network, let url {
-                    result = await Self.thumbnail(await download(url))
-                }
-                guard !Task.isCancelled, self?.activeKey == key else { return }
-                if let result {
-                    self?.store(result, for: key)
-                    break
-                }
-                if attempt == 0, self?.fallbackURL == url {
-                    self?.retrying = true
-                    do { try await Task.sleep(for: retryDelay) } catch { return }
-                    self?.retrying = false
-                }
-            }
+        if opening, pending.source == nil, pending.fallback == nil {
+            // A hidden miss must not delay the next foreground attempt.
+            pending.attemptedURL = nil
+            if pending.fallbackURL == nil { pending.attempts = 0 }
+        }
+        if pending.attempts == 0 {
+            pending.start?.cancel()
+            readSource(pending)
+        } else {
+            advance(pending)
+        }
+    }
+
+    private func readSource(_ pending: Request) {
+        pending.start = nil
+        pending.attempts += 1
+        pending.sourceDeadline = .now + localHeadStart
+        let key = pending.key
+        let localOnly = pending.isMusic || !allowNetwork
+        pending.source = Task(priority: pending.visible ? .userInitiated : .utility) { [weak self, weak pending, music] in
             guard !Task.isCancelled else { return }
-            self?.task = nil
+            let data = localOnly
+                ? await music.fetchLocalArtworkData(for: key)
+                : await music.fetchArtworkData(for: key)
+            let image = await Self.thumbnail(data)
+            guard !Task.isCancelled, let self, let pending, self.request === pending else { return }
+            pending.source = nil
+            pending.headStart?.cancel()
+            pending.headStart = nil
+            self.finish(image, for: pending)
+        }
+        advance(pending)
+    }
+
+    /// A local Music.app script can be slow. Give it a short head start, then let an
+    /// already resolved catalog URL provide the cover without waiting on AppleScript.
+    private func advance(_ pending: Request) {
+        let background = !pending.visible
+        if background, pending.source != nil || pending.preloaded { return }
+        if allowNetwork, let url = pending.fallbackURL, pending.attemptedURL != url,
+           pending.fallback == nil, pending.source == nil || pending.isMusic {
+            // Count from the start of the local read, even when the URL arrives
+            // late. A definite miss should start the download immediately.
+            if pending.source != nil, let deadline = pending.sourceDeadline, .now < deadline {
+                guard pending.headStart == nil else { return }
+                pending.headStart = Task { [weak self, weak pending] in
+                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                    guard !Task.isCancelled, let self, let pending, self.request === pending else { return }
+                    pending.headStart = nil
+                    self.advance(pending)
+                }
+                return
+            }
+            pending.attemptedURL = url
+            if background { pending.preloaded = true }
+            let fetch = background ? preload : download
+            pending.fallback = Task { [weak self, weak pending] in
+                guard !Task.isCancelled else { return }
+                let image = await Self.thumbnail(await fetch(url))
+                guard !Task.isCancelled, let self, let pending, self.request === pending else { return }
+                pending.fallback = nil
+                // The player may have opened during a constrained background
+                // transfer. Give it the normal foreground limits on a miss.
+                if background && pending.visible && image == nil { pending.attemptedURL = nil }
+                self.finish(image, for: pending)
+            }
+            return
+        }
+        // Retry a miss only once. A late catalog URL can bypass the wait without
+        // re-running a source read that already failed.
+        guard !background, pending.source == nil, pending.fallback == nil, pending.retry == nil,
+              pending.attempts == 1 else { return }
+        pending.retry = Task { [weak self, weak pending, retryDelay] in
+            do { try await Task.sleep(for: retryDelay) } catch { return }
+            guard !Task.isCancelled, let self, let pending, self.request === pending else { return }
+            pending.retry = nil
+            pending.attemptedURL = nil
+            self.readSource(pending)
+        }
+    }
+
+    private func finish(_ image: CGImage?, for pending: Request) {
+        if let image {
+            suspend()
+            store(image, for: pending.key)
+        } else {
+            advance(pending)
         }
     }
 
@@ -139,17 +266,22 @@ final class ArtworkStore {
         while order.count > Self.capacity { covers[order.removeFirst()] = nil }
     }
 
-    func suspend() {
-        task?.cancel()
-        task = nil
-        retrying = false
-        activeKey = nil
-        fallbackURL = nil
+    private func suspend() {
+        request?.start?.cancel()
+        request?.source?.cancel()
+        request?.cancelForegroundWork()
+        request = nil
     }
 
-    /// Keep at most the cover that can be reused when the last hidden panel reopens.
+    /// Keep at most one decoded image or one in-flight Music.app read. A quick
+    /// close/reopen must not restart an expensive local artwork query.
     func hidePlayer(keeping snapshot: NowPlaying?) {
-        suspend()
+        if let request, request.isMusic, request.key == snapshot?.trackKey,
+           snapshot?.state == .playing, request.source != nil || request.start != nil {
+            request.cancelForegroundWork()
+        } else {
+            suspend()
+        }
         guard let key = snapshot?.trackKey, let current = covers[key] else {
             covers.removeAll()
             order.removeAll()

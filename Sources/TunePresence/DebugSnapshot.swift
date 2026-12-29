@@ -115,14 +115,14 @@ enum SnapshotRenderer {
             state: variant == "paused" ? .paused : .playing,
             trackID: "DEMO-1"
         )
-        if variant == "player-checks" {
-            do { try await DebugPlayerChecks.run(defaults: defaults, track: track) }
-            catch { fail("Player checks failed: \(error)") }
-            return
-        }
         let coverName = ocean ? "tidal-glass" : (flowers ? "in-bloom" : "afterglow")
         let asset = root.appendingPathComponent("docs/artwork/\(coverName).jpg")
         guard let cover = try? Data(contentsOf: asset) else { fail("Missing fixture at " + asset.path) }
+        if variant == "player-checks" {
+            do { try await DebugPlayerChecks.run(defaults: defaults, track: track, cover: cover) }
+            catch { fail("Player checks failed: \(error)") }
+            return
+        }
         if flowers {
             track.title = "In Bloom"
             track.artist = "The Aprils"
@@ -168,11 +168,12 @@ enum SnapshotRenderer {
 
         settings.hasCompletedOnboarding = true
         model.controller.sharingEnabled = settings.sharingEnabled
-        model.controller.setPanelVisible(true)
+        // Drive the same visibility and fresh-cover callbacks as a real window.
+        // Keep update checks and other launch work out of offline fixtures.
+        model.setPanelVisible(true, id: UUID())
         model.controller.start()
         defer { model.controller.stop() }
         if variant != "empty" {
-            model.artworkStore.load(for: track)
             // Wait for the fixture rather than sleeping a fixed number of seconds on each runner.
             for _ in 0..<150 {
                 let ready = model.controller.nowPlaying != nil && model.artworkStore.image(for: track) != nil

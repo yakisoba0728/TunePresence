@@ -944,6 +944,23 @@ extension PresenceControllerTests {
         XCTAssertFalse(controller.isPanelSnapshotReady)
     }
 
+    func testCatalogCoverReachesPlayerWhileAirPlayIsStillWaiting() async {
+        let player = PanelPlayer()
+        let controller = panelController(player)
+        defer { controller.stop() }
+        await player.show(track())
+        await player.hold(.airPlay)
+        var received: String?
+        controller.onArtworkResolved = { _, url in received = url }
+        controller.setPanelVisible(true)
+        let refresh = Task { await controller.refresh() }
+        await eventually { await player.waiting(.airPlay) }
+        await eventually { received == self.catalogArtwork.imageURL }
+        XCTAssertEqual(controller.artworkURL, catalogArtwork.imageURL)
+        await player.release(.airPlay)
+        await refresh.value
+    }
+
     func testPanelOldBackgroundReadCannotUnlockNewPresentation() async {
         let player = PanelPlayer()
         let controller = panelController(player)

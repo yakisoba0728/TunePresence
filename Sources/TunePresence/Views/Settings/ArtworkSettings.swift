@@ -28,6 +28,12 @@ struct ArtworkSettingsTab: View {
                     .frame(width: 216)
                     .disabled(!settings.presence.useCatalogArtwork)
                 }
+                CardDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsSwitch(label: l10n.t("settings.preloadAppleMusicArtwork"), isOn: $settings.preloadAppleMusicArtwork)
+                        .disabled(!settings.canPreloadAppleMusicArtwork)
+                    SettingsFootnote(text: l10n.t("settings.preloadAppleMusicArtwork.footnote"))
+                }
             }
 
             SettingsCard(title: l10n.t("settings.section.hosting"), systemImage: "arrow.up.to.line.circle", tint: Theme.violet) {
